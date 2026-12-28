@@ -14,6 +14,7 @@ Audiveris 5.11.0 Offline OMR Adapter + Cross-Part Ensemble Error Corrector.
 from __future__ import annotations
 import os
 import re
+import sys
 import glob
 import copy
 import shutil
@@ -28,35 +29,113 @@ import music21
 
 
 WORKSPACE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-AUDIVERIS_APP = os.path.join(WORKSPACE_DIR, ".cache", "Audiveris.app")
-AUDIVERIS_JAVA = os.path.join(AUDIVERIS_APP, "Contents", "runtime", "Contents", "Home", "bin", "java")
-AUDIVERIS_CP = os.path.join(AUDIVERIS_APP, "Contents", "app", "*")
-AUDIVERIS_BIN = os.path.join(AUDIVERIS_APP, "Contents", "MacOS", "Audiveris")
 PARTS_CACHE_ROOT = os.path.join(WORKSPACE_DIR, ".cache", "audiveris_parts")
 os.makedirs(PARTS_CACHE_ROOT, exist_ok=True)
 
 
+def _resolve_audiveris_paths() -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """
+    Locate Audiveris across macOS, Windows, and Linux.
+    Returns (java_bin, classpath, executable_bin).
+    Users can override auto-detection via the AUDIVERIS_PATH environment variable.
+    """
+    env_path = os.environ.get("AUDIVERIS_PATH", "").strip()
+    candidates: List[str] = []
+    if env_path:
+        candidates.append(os.path.expanduser(env_path))
+
+    if sys.platform == "darwin":
+        candidates.extend([
+            os.path.join(WORKSPACE_DIR, ".cache", "Audiveris.app"),
+            "/Applications/Audiveris.app",
+            os.path.expanduser("~/Applications/Audiveris.app"),
+        ])
+    elif sys.platform == "win32":
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        program_files_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        local_app_data = os.environ.get("LOCALAPPDATA", "")
+        candidates.extend([
+            os.path.join(WORKSPACE_DIR, ".cache", "Audiveris", "Audiveris.exe"),
+            os.path.join(program_files, "Audiveris", "Audiveris.exe"),
+            os.path.join(program_files_x86, "Audiveris", "Audiveris.exe"),
+        ])
+        if local_app_data:
+            candidates.append(os.path.join(local_app_data, "Audiveris", "Audiveris.exe"))
+    else:
+        candidates.extend([
+            os.path.join(WORKSPACE_DIR, ".cache", "Audiveris", "bin", "Audiveris"),
+            "/opt/audiveris/bin/Audiveris",
+            "/usr/local/bin/audiveris",
+            "/usr/bin/audiveris",
+        ])
+
+    for cand in candidates:
+        if not cand or not os.path.exists(cand):
+            continue
+        # macOS .app bundle
+        if cand.endswith(".app") and os.path.isdir(cand):
+            java_bin = os.path.join(cand, "Contents", "runtime", "Contents", "Home", "bin", "java")
+            cp = os.path.join(cand, "Contents", "app", "*")
+            app_bin = os.path.join(cand, "Contents", "MacOS", "Audiveris")
+            if os.path.exists(java_bin) or os.path.exists(app_bin):
+                return (
+                    java_bin if os.path.exists(java_bin) else None,
+                    cp if os.path.exists(java_bin) else None,
+                    app_bin if os.path.exists(app_bin) else None,
+                )
+        # Directory containing Audiveris executable (Windows/Linux)
+        if os.path.isdir(cand):
+            for sub in ("Audiveris.exe", os.path.join("bin", "Audiveris"), "Audiveris"):
+                exe = os.path.join(cand, sub)
+                if os.path.isfile(exe):
+                    return (None, None, exe)
+        # Direct path to executable
+        if os.path.isfile(cand):
+            return (None, None, cand)
+
+    # Fallback: check system PATH
+    for name in ("Audiveris", "audiveris", "Audiveris.exe"):
+        found = shutil.which(name)
+        if found:
+            return (None, None, found)
+
+    return (None, None, None)
+
+
 def _run_audiveris_headless(out_dir: str, input_path: str) -> None:
     """
-    Run Audiveris 5.11.0 in strict headless background mode via the bundled JRE
-    so macOS WindowServer never activates a GUI app or steals window focus.
+    Run Audiveris in strict headless background mode across macOS, Windows, and Linux.
+    On macOS, invokes the bundled JRE directly with -Dapple.awt.UIElement=true so
+    WindowServer never activates a GUI app or steals window focus.
     """
+    java_bin, classpath, exe_bin = _resolve_audiveris_paths()
+    if not java_bin and not exe_bin:
+        return
+
+    java_opts = "-Djava.awt.headless=true"
+    if sys.platform == "darwin":
+        java_opts += " -Dapple.awt.UIElement=true"
+
     env = {
         **os.environ,
-        "JAVA_TOOL_OPTIONS": "-Djava.awt.headless=true -Dapple.awt.UIElement=true",
+        "JAVA_TOOL_OPTIONS": java_opts,
     }
-    if os.path.exists(AUDIVERIS_JAVA):
+
+    if java_bin and classpath:
         cmd = [
-            AUDIVERIS_JAVA,
+            java_bin,
             "-Djava.awt.headless=true",
-            "-Dapple.awt.UIElement=true",
+        ]
+        if sys.platform == "darwin":
+            cmd.append("-Dapple.awt.UIElement=true")
+        cmd.extend([
             "--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED",
             "--enable-native-access=ALL-UNNAMED",
             "-Dfile.encoding=UTF-8",
             "-Xms512m",
             "-Xmx4G",
             "-cp",
-            AUDIVERIS_CP,
+            classpath,
             "Audiveris",
             "-batch",
             "-export",
@@ -64,10 +143,15 @@ def _run_audiveris_headless(out_dir: str, input_path: str) -> None:
             out_dir,
             "--",
             input_path,
-        ]
+        ])
     else:
-        cmd = [AUDIVERIS_BIN, "-batch", "-export", "-output", out_dir, "--", input_path]
-    subprocess.run(cmd, capture_output=True, text=True, env=env)
+        cmd = [exe_bin, "-batch", "-export", "-output", out_dir, "--", input_path]
+
+    run_kwargs = {"capture_output": True, "text": True, "env": env}
+    if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+
+    subprocess.run(cmd, **run_kwargs)
 
 
 def ensure_audiveris_part_mxl(doc: pymupdf.Document, pdf_tag: str, page_number: int) -> List[str]:
@@ -86,7 +170,8 @@ def ensure_audiveris_part_mxl(doc: pymupdf.Document, pdf_tag: str, page_number: 
     if mvt_paths:
         return mvt_paths
 
-    if not os.path.exists(AUDIVERIS_JAVA) and not os.path.exists(AUDIVERIS_BIN):
+    java_bin, _, exe_bin = _resolve_audiveris_paths()
+    if not java_bin and not exe_bin:
         return []
 
     page_pdf = os.path.join(out_dir, f"page_{page_number:02d}.pdf")

@@ -1,27 +1,36 @@
 """
 Stage 1: Fast Offline Page & Part Classifier + Duplicate Page Detector.
-Uses PyMuPDF + macOS Vision Framework (with OpenCV perceptual hash for duplicate detection).
+Uses PyMuPDF + macOS Vision Framework (on macOS) or RapidOCR / Tesseract
+(on Windows & Linux), with OpenCV perceptual hash for duplicate detection.
 """
 
 from __future__ import annotations
 import os
 import re
+import sys
 import hashlib
 from typing import List, Dict, Optional, Tuple
 import numpy as np
 import cv2
 import pymupdf
 
-import Quartz
-import Vision
-from Foundation import NSData
+_HAS_MACOS_VISION = False
+if sys.platform == "darwin":
+    try:
+        import Quartz
+        import Vision
+        from Foundation import NSData
+        _HAS_MACOS_VISION = True
+    except ImportError:
+        _HAS_MACOS_VISION = False
+
+_RAPID_OCR_ENGINE = None
 
 from .instruments import parse_part_header, clean_ocr_header_text, INSTRUMENT_CATALOG
 
 
-def vision_ocr_clip(page: pymupdf.Page, clip_rect: pymupdf.Rect, dpi: int = 250) -> List[Dict]:
-    """Run offline macOS Vision OCR on a rectangular clip of a PDF page."""
-    pix = page.get_pixmap(dpi=dpi, clip=clip_rect)
+def _macos_vision_ocr(pix: pymupdf.Pixmap) -> List[Dict]:
+    """Run native offline macOS Vision OCR on a PyMuPDF pixmap."""
     png_bytes = pix.tobytes("png")
     ns_data = NSData.dataWithBytes_length_(png_bytes, len(png_bytes))
     ci_image = Quartz.CIImage.imageWithData_(ns_data)
@@ -48,8 +57,146 @@ def vision_ocr_clip(page: pymupdf.Page, clip_rect: pymupdf.Rect, dpi: int = 250)
             "w": round(w, 3),
             "h": round(h, 3),
         })
+    return items
+
+
+def _rapidocr_ocr(pix: pymupdf.Pixmap) -> Optional[List[Dict]]:
+    """Run cross-platform offline OCR via rapidocr-onnxruntime if installed."""
+    global _RAPID_OCR_ENGINE
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+    except ImportError:
+        return None
+
+    if _RAPID_OCR_ENGINE is None:
+        _RAPID_OCR_ENGINE = RapidOCR()
+
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+    if pix.n == 4:
+        img = cv2.cvtColor(img, cv2.COLOR_RGBA2BGR)
+    elif pix.n == 3:
+        img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+
+    result, _ = _RAPID_OCR_ENGINE(img)
+    items: List[Dict] = []
+    pw = max(1, pix.width)
+    ph = max(1, pix.height)
+    for entry in result or []:
+        box, text, score = entry[0], str(entry[1]).strip(), float(entry[2])
+        if not text:
+            continue
+        xs = [pt[0] for pt in box]
+        ys = [pt[1] for pt in box]
+        x0, x1 = min(xs), max(xs)
+        y0, y1 = min(ys), max(ys)
+        items.append({
+            "text": text,
+            "confidence": round(score, 3),
+            "x": round(float(x0) / pw, 3),
+            "y": round(float(y0) / ph, 3),
+            "w": round(float(x1 - x0) / pw, 3),
+            "h": round(float(y1 - y0) / ph, 3),
+        })
+    return items
+
+
+def _pytesseract_ocr(pix: pymupdf.Pixmap) -> Optional[List[Dict]]:
+    """Fallback cross-platform OCR via pytesseract if installed."""
+    try:
+        import pytesseract
+    except ImportError:
+        return None
+
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+    if pix.n == 4:
+        img = cv2.cvtColor(img, cv2.COLOR_RGBA2RGB)
+
+    data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
+    pw = max(1, pix.width)
+    ph = max(1, pix.height)
+    lines: Dict[Tuple[int, int, int], Dict] = {}
+    for i, raw_text in enumerate(data.get("text", [])):
+        word = str(raw_text).strip()
+        if not word:
+            continue
+        conf = float(data["conf"][i])
+        if conf < 0:
+            continue
+        key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+        x0 = data["left"][i]
+        y0 = data["top"][i]
+        x1 = x0 + data["width"][i]
+        y1 = y0 + data["height"][i]
+        if key not in lines:
+            lines[key] = {"words": [word], "confs": [conf / 100.0], "x0": x0, "y0": y0, "x1": x1, "y1": y1}
+        else:
+            ln = lines[key]
+            ln["words"].append(word)
+            ln["confs"].append(conf / 100.0)
+            ln["x0"] = min(ln["x0"], x0)
+            ln["y0"] = min(ln["y0"], y0)
+            ln["x1"] = max(ln["x1"], x1)
+            ln["y1"] = max(ln["y1"], y1)
+
+    items: List[Dict] = []
+    for ln in lines.values():
+        items.append({
+            "text": " ".join(ln["words"]).strip(),
+            "confidence": round(sum(ln["confs"]) / len(ln["confs"]), 3),
+            "x": round(float(ln["x0"]) / pw, 3),
+            "y": round(float(ln["y0"]) / ph, 3),
+            "w": round(float(ln["x1"] - ln["x0"]) / pw, 3),
+            "h": round(float(ln["y1"] - ln["y0"]) / ph, 3),
+        })
+    return items
+
+
+def _embedded_pdf_text(page: pymupdf.Page, clip_rect: pymupdf.Rect) -> List[Dict]:
+    """Extract embedded text spans from vector PDFs as a zero-dependency fallback."""
+    cw = max(1.0, float(clip_rect.width))
+    ch = max(1.0, float(clip_rect.height))
+    items: List[Dict] = []
+    text_dict = page.get_text("dict", clip=clip_rect)
+    for block in text_dict.get("blocks", []):
+        for line in block.get("lines", []):
+            text = "".join(span.get("text", "") for span in line.get("spans", [])).strip()
+            if not text:
+                continue
+            bx0, by0, bx1, by1 = line["bbox"]
+            items.append({
+                "text": text,
+                "confidence": 1.0,
+                "x": round(max(0.0, (bx0 - clip_rect.x0) / cw), 3),
+                "y": round(max(0.0, (by0 - clip_rect.y0) / ch), 3),
+                "w": round(max(0.0, (bx1 - bx0) / cw), 3),
+                "h": round(max(0.0, (by1 - by0) / ch), 3),
+            })
+    return items
+
+
+def vision_ocr_clip(page: pymupdf.Page, clip_rect: pymupdf.Rect, dpi: int = 250) -> List[Dict]:
+    """
+    Run offline OCR on a rectangular clip of a PDF page.
+    Uses macOS Vision on macOS, and falls back to RapidOCR, pytesseract,
+    or embedded PDF text on Windows and Linux.
+    """
+    pix = page.get_pixmap(dpi=dpi, clip=clip_rect)
+
+    items: Optional[List[Dict]] = None
+    if _HAS_MACOS_VISION:
+        items = _macos_vision_ocr(pix)
+    else:
+        items = _rapidocr_ocr(pix)
+        if items is None:
+            items = _pytesseract_ocr(pix)
+        if items is None:
+            items = _embedded_pdf_text(page, clip_rect)
+
     items.sort(key=lambda it: (it["y"], it["x"]))
     return items
+
+
+ocr_clip = vision_ocr_clip
 
 
 def compute_page_dhash(page: pymupdf.Page) -> int:
