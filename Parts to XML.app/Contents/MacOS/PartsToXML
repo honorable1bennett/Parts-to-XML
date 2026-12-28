@@ -1,0 +1,22 @@
+#!/bin/zsh
+# Native macOS App Bundle Launcher for Parts to XML
+APP_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$APP_ROOT"
+
+PORT=8765
+# Check if server is already listening on 8765
+if ! lsof -i :$PORT >/dev/null 2>&1; then
+    "$APP_ROOT/.venv/bin/uvicorn" backend.server:app --host 127.0.0.1 --port $PORT > "$APP_ROOT/.cache/server.log" 2>&1 &
+    sleep 1.2
+fi
+
+# Open in Chrome/Edge --app mode (native desktop window without browser URL bar) if available, else default browser
+if [ -d "/Applications/Google Chrome.app" ]; then
+    open -n -a "Google Chrome" --args --app="http://127.0.0.1:$PORT"
+elif [ -d "/Applications/Brave Browser.app" ]; then
+    open -n -a "Brave Browser" --args --app="http://127.0.0.1:$PORT"
+elif [ -d "/Applications/Microsoft Edge.app" ]; then
+    open -n -a "Microsoft Edge" --args --app="http://127.0.0.1:$PORT"
+else
+    open "http://127.0.0.1:$PORT"
+fi

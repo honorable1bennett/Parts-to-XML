@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Runtime cache, logs, and bundled Audiveris binary
+.cache/
+*.log
+
+# Sheet music PDFs and generated MusicXML scores (keep copyrighted music & outputs local)
+*.pdf
+*.PDF
+*.musicxml
+*.mxl
+
+# Environment & IDE
+.env
+.env.*
+.vscode/
+.idea/

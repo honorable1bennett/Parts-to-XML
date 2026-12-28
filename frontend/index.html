@@ -1,0 +1,1719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Parts to XML — Ensemble OMR & Score Reconstructor</title>
+  <style>
+    :root {
+      /* Soft Gray Light Theme — engineered to reduce glare against white sheet-music crops */
+      --bg-canvas: #e8ebf0;
+      --bg-surface: #f3f5f8;
+      --bg-elevated: #fafbfc;
+      --bg-subtle: #dfe3ea;
+      --bg-hover: #e4e8f0;
+      --border-soft: #cfd5df;
+      --border-strong: #b4bece;
+
+      --text-primary: #1d2433;
+      --text-secondary: #4a5568;
+      --text-muted: #687387;
+
+      --accent-primary: #2563eb;
+      --accent-primary-hover: #1d4ed8;
+      --accent-soft: #dbeafe;
+
+      --success-bg: #dcfce7;
+      --success-text: #166534;
+      --success-border: #86efac;
+
+      --warn-bg: #fef3c7;
+      --warn-text: #92400e;
+      --warn-border: #fcd34d;
+
+      --danger-bg: #fee2e2;
+      --danger-text: #991b1b;
+
+      --purple-bg: #ede9fe;
+      --purple-text: #5b21b6;
+
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 10px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+      --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-size: 13.5px;
+      line-height: 1.45;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* =========================================================================
+       ZONE A: TOP CONTROL BAR & LIVE PROGRESS
+       ========================================================================= */
+    .top-bar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-soft);
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #2563eb, #1e40af);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 16px;
+      box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25);
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+
+    .brand-subtitle {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .control-cluster {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .control-pill {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      padding: 5px 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+
+    .control-pill label {
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    select, input[type="number"], input[type="text"] {
+      background: #fff;
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-sm);
+      padding: 4px 8px;
+      font-size: 12.5px;
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    select:focus, input:focus {
+      outline: 2px solid var(--accent-primary);
+      outline-offset: 1px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--border-soft);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.14s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+    }
+
+    .btn-primary {
+      background: var(--accent-primary);
+      border-color: var(--accent-primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-primary-hover);
+      border-color: var(--accent-primary-hover);
+    }
+
+    .btn-success {
+      background: #15803d;
+      border-color: #15803d;
+      color: #fff;
+    }
+
+    .btn-success:hover {
+      background: #166534;
+    }
+
+    .btn-sm {
+      padding: 4px 8px;
+      font-size: 11.5px;
+    }
+
+    /* Streaming Progress Pill */
+    .progress-pill {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-soft);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+    }
+
+    .status-dot.processing {
+      background: #f59e0b;
+      animation: pulse 1s infinite alternate;
+    }
+
+    @keyframes pulse {
+      from { opacity: 0.4; transform: scale(0.9); }
+      to { opacity: 1; transform: scale(1.15); }
+    }
+
+    .mini-progress-bar {
+      width: 72px;
+      height: 6px;
+      background: var(--bg-subtle);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+
+    .mini-progress-fill {
+      height: 100%;
+      background: var(--accent-primary);
+      transition: width 0.2s ease;
+    }
+
+    /* Main Workspace Container */
+    .workspace {
+      padding: 14px 18px 36px;
+      max-width: 1680px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Live Ensemble Propagation Toast Banner */
+    .propagation-banner {
+      background: #eff6ff;
+      border: 1px solid #93c5fd;
+      color: #1e3a8a;
+      border-radius: var(--radius-md);
+      padding: 9px 14px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .propagation-banner.visible {
+      display: flex;
+    }
+
+    /* =========================================================================
+       ZONE B: COLLAPSIBLE PART ROSTER & GLOBAL STRUCTURE BAR
+       ========================================================================= */
+    details.roster-panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+
+    details.roster-panel > summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg-elevated);
+      border-bottom: 1px solid transparent;
+      user-select: none;
+    }
+
+    details.roster-panel[open] > summary {
+      border-bottom-color: var(--border-soft);
+    }
+
+    details.roster-panel > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .roster-summary-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .summary-chevron {
+      font-size: 11px;
+      color: var(--text-muted);
+      transition: transform 0.15s ease;
+    }
+
+    details.roster-panel[open] .summary-chevron {
+      transform: rotate(90deg);
+    }
+
+    .summary-stat-pill {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: 99px;
+      padding: 2px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .roster-body {
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Global Rehearsal & Measure Timeline Strip */
+    .structure-strip {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .rehearsal-timeline {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .reh-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      background: #fff;
+      border: 1.5px solid #334155;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #0f172a;
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+
+    .reh-chip:hover, .reh-chip.active {
+      background: var(--accent-primary);
+      border-color: var(--accent-primary);
+      color: #fff;
+    }
+
+    .reh-chip span.m-sub {
+      font-weight: 500;
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
+    .reh-chip:hover span.m-sub, .reh-chip.active span.m-sub {
+      color: #dbeafe;
+    }
+
+    /* Compact Roster Grid */
+    .roster-table-wrap {
+      max-height: 225px;
+      overflow-y: auto;
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      background: var(--bg-elevated);
+    }
+
+    .roster-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 12px;
+    }
+
+    .roster-table thead {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--bg-subtle);
+    }
+
+    .roster-table th, .roster-table td {
+      padding: 6px 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    .roster-table tr.dup-row {
+      background: #fef2f2;
+      color: var(--text-muted);
+    }
+
+    .stave-pill {
+      display: inline-block;
+      background: var(--accent-soft);
+      color: #1e40af;
+      border: 1px solid #bfdbfe;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      margin-right: 4px;
+    }
+
+    /* =========================================================================
+       ZONE C: COMPACT ISSUE-QUEUE TABLE
+       ========================================================================= */
+    .queue-section {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .queue-toolbar {
+      padding: 10px 16px;
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .tab-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tab-btn {
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-soft);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-weight: 600;
+      font-size: 12.5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .tab-btn.active {
+      background: var(--text-primary);
+      border-color: var(--text-primary);
+      color: #fff;
+    }
+
+    .tab-count {
+      background: rgba(255, 255, 255, 0.2);
+      padding: 1px 6px;
+      border-radius: 99px;
+      font-size: 11px;
+    }
+
+    .tab-btn:not(.active) .tab-count {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+
+    .filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .filter-pill {
+      padding: 4px 9px;
+      border-radius: 99px;
+      border: 1px solid var(--border-soft);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .filter-pill.active {
+      background: var(--accent-soft);
+      border-color: #93c5fd;
+      color: #1e40af;
+    }
+
+    /* Responsive Sticky Table per modern-web-guidance */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: 74vh;
+      container-type: inline-size;
+    }
+
+    table.issue-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+
+    table.issue-table thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 5;
+      background: var(--bg-subtle);
+    }
+
+    table.issue-table thead th {
+      padding: 8px 11px;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-secondary);
+      border-bottom: 1px solid var(--border-strong);
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    table.issue-table tbody tr.issue-row {
+      background: var(--bg-surface);
+      transition: background-color 0.15s ease;
+    }
+
+    table.issue-table tbody tr.issue-row:nth-child(4n+1),
+    table.issue-table tbody tr.issue-row:nth-child(4n+2) {
+      background: var(--bg-elevated);
+    }
+
+    table.issue-table tbody tr.issue-row:hover {
+      background: var(--bg-hover);
+    }
+
+    table.issue-table tbody tr.issue-row.coupled-highlight {
+      background: #eff6ff !important;
+      outline: 2px solid #60a5fa;
+      outline-offset: -2px;
+    }
+
+    table.issue-table tbody th[scope="row"],
+    table.issue-table tbody td {
+      padding: 9px 11px;
+      border-bottom: 1px solid var(--border-soft);
+      vertical-align: middle;
+    }
+
+    /* Column 1: Compact Abbr + measure,beat */
+    .col-loc {
+      width: 118px;
+      max-width: 130px;
+      white-space: nowrap;
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 2;
+      background: inherit;
+      border-right: 1px solid var(--border-soft);
+    }
+
+    .loc-main {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+
+    .abbr-badge {
+      background: #1e293b;
+      color: #f8fafc;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .mb-coord {
+      font-family: "SF Mono", "Menlo", monospace;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+
+    .loc-sub {
+      margin-top: 3px;
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Column 2: Category & Reason */
+    .col-reason {
+      width: 270px;
+      max-width: 310px;
+    }
+
+    .cat-badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .cat-align { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
+    .cat-score { background: var(--purple-bg); color: var(--purple-text); border: 1px solid #c4b5fd; }
+    .cat-split { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+    .cat-note  { background: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5; }
+    .cat-page  { background: var(--bg-subtle); color: var(--text-secondary); border: 1px solid var(--border-strong); }
+
+    .reason-text {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.38;
+    }
+
+    .coupled-pill {
+      margin-top: 5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1d4ed8;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* Column 3: Measure Crops (Soft gray frame around white PDF snippet) */
+    .col-crop {
+      min-width: 260px;
+      max-width: 370px;
+    }
+
+    .crop-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .crop-box {
+      position: relative;
+      background: #e2e6ed;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: zoom-in;
+    }
+
+    .crop-box img {
+      max-width: 100%;
+      max-height: 76px;
+      object-fit: contain;
+      border-radius: 3px;
+      /* Slight warm-gray filter so pure white PDF backgrounds aren't blinding */
+      filter: brightness(0.97) contrast(1.06);
+      display: block;
+    }
+
+    .crop-tag {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #fff;
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 3px;
+      text-transform: uppercase;
+    }
+
+    .crop-tag.score-tag {
+      background: rgba(91, 33, 182, 0.85);
+    }
+
+    /* Column 4: Suggested Fix & Confidence % */
+    .col-fix {
+      width: 230px;
+    }
+
+    .fix-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+
+    .fix-label {
+      font-weight: 700;
+      font-size: 12.5px;
+      color: var(--text-primary);
+    }
+
+    .conf-badge {
+      padding: 2px 7px;
+      border-radius: 99px;
+      font-size: 11.5px;
+      font-weight: 700;
+      font-family: "SF Mono", monospace;
+    }
+
+    .conf-high { background: var(--success-bg); color: var(--success-text); border: 1px solid var(--success-border); }
+    .conf-med  { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
+    .conf-low  { background: var(--danger-bg); color: var(--danger-text); border: 1px solid #fca5a5; }
+
+    .beat-strip-preview {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      margin-top: 5px;
+    }
+
+    .beat-mini-pill {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-soft);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 11px;
+      font-family: "SF Mono", monospace;
+      color: var(--text-secondary);
+    }
+
+    /* Column 5: Quick Action Buttons */
+    .col-actions {
+      width: 240px;
+    }
+
+    .action-btn-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Inline Expandable Tweak Drawer */
+    tr.tweak-drawer-row {
+      display: none;
+      background: #e9edf4;
+    }
+
+    tr.tweak-drawer-row.open {
+      display: table-row;
+    }
+
+    .tweak-drawer-cell {
+      padding: 12px 16px !important;
+      border-bottom: 2px solid var(--border-strong) !important;
+    }
+
+    .tweak-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+    }
+
+    .tweak-card-title {
+      font-weight: 700;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .beat-selector-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .beat-edit-chip {
+      padding: 5px 9px;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border-strong);
+      background: var(--bg-elevated);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .beat-edit-chip.selected {
+      background: var(--accent-primary);
+      border-color: var(--accent-primary);
+      color: #fff;
+    }
+
+    .pitch-btn-bar {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    /* Zoom Modal for Measure Crops */
+    .zoom-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 24px;
+    }
+
+    .zoom-backdrop.open {
+      display: flex;
+    }
+
+    .zoom-card {
+      background: var(--bg-surface);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      max-width: 90vw;
+      max-height: 85vh;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .zoom-card img {
+      max-width: 82vw;
+      max-height: 70vh;
+      object-fit: contain;
+      background: #e2e6ed;
+      padding: 8px;
+      border-radius: var(--radius-sm);
+    }
+
+    @container (width < 760px) {
+      .tweak-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- =======================================================================
+       ZONE A: TOP CONTROL BAR & LIVE PROGRESS
+       ======================================================================= -->
+  <header class="top-bar">
+    <div class="brand-group">
+      <div class="brand-logo">♫</div>
+      <div>
+        <div class="brand-title">Parts to XML</div>
+        <div class="brand-subtitle">100% Offline Ensemble OMR &amp; Score Reconstructor</div>
+      </div>
+    </div>
+
+    <div class="control-cluster">
+      <!-- PDF File Selector + Upload -->
+      <div class="control-pill">
+        <label for="pdf-select">Score / Parts PDF:</label>
+        <select id="pdf-select"></select>
+        <button class="btn btn-primary btn-sm" id="run-btn" onclick="startStreamingPipeline()">Scan &amp; Reconstruct</button>
+        <label class="btn btn-sm" style="margin:0; cursor:pointer;">
+          + Add PDF
+          <input type="file" id="upload-input" accept=".pdf,.PDF" style="display:none" onchange="handleUploadPDF(event)" />
+        </label>
+      </div>
+
+      <!-- OMR Engine Mode -->
+      <div class="control-pill">
+        <label for="engine-select">OMR Mode:</label>
+        <select id="engine-select">
+          <option value="engraved">Clean Engraved (Fast Rules + Consensus)</option>
+          <option value="manuscript">Manuscript / Hybrid (Deep Vision + Score Ref)</option>
+        </select>
+      </div>
+
+      <!-- Auto-Accept Confidence Threshold Slider -->
+      <div class="control-pill" title="Issues with confidence at or above this percentage automatically resolve and move to the Completed tab">
+        <label for="threshold-slider">Auto-Accept ≥ <span id="threshold-val">90</span>%:</label>
+        <input type="range" id="threshold-slider" min="65" max="98" value="90" style="width:95px" oninput="handleThresholdPreview(this.value)" onchange="handleThresholdCommit(this.value)" />
+      </div>
+
+      <!-- Live Pipeline Streaming Pill -->
+      <div class="progress-pill" id="progress-pill">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="status-text">Ready</span>
+        <div class="mini-progress-bar">
+          <div class="mini-progress-fill" id="progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Export to Sibelius / Logic MusicXML -->
+      <button class="btn btn-success" onclick="exportMusicXML()">
+        ⬇ Export Score (.musicxml)
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+
+    <!-- Cross-Part Ensemble Confidence Propagation Notification Banner -->
+    <div class="propagation-banner" id="propagation-banner">
+      <div id="propagation-text"></div>
+      <button class="btn btn-sm" onclick="document.getElementById('propagation-banner').classList.remove('visible')">Dismiss</button>
+    </div>
+
+    <!-- =====================================================================
+         ZONE B: COLLAPSIBLE PART ROSTER & GLOBAL STRUCTURE BAR
+         ===================================================================== -->
+    <details class="roster-panel" id="roster-details" open>
+      <summary>
+        <div class="roster-summary-left">
+          <span class="summary-chevron">▶</span>
+          <strong style="font-size:13.5px;">Part Roster &amp; Global Structure</strong>
+          <span class="summary-stat-pill" id="stat-piece-title">No file loaded</span>
+          <span class="summary-stat-pill" id="stat-staves">0 Target Staves</span>
+          <span class="summary-stat-pill" id="stat-pages">0 Pages</span>
+          <span class="summary-stat-pill" id="stat-measures">0 Measures</span>
+          <span class="summary-stat-pill" id="stat-duplicates" style="display:none; background:#fef2f2; color:#991b1b; border-color:#fca5a5;">0 Duplicates</span>
+        </div>
+        <span style="font-size:11.5px; color:var(--text-muted);">Click to collapse / expand roster &amp; rehearsal map</span>
+      </summary>
+
+      <div class="roster-body">
+        <!-- Global Structure & Rehearsal Marks Timeline -->
+        <div class="structure-strip">
+          <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+            <div><strong>Time / Key:</strong> <span id="struct-time-key">—</span></div>
+            <div><strong>Tempo:</strong> <span id="struct-tempo">—</span></div>
+            <div><strong>Roadmap:</strong> <span id="struct-roadmap" style="color:var(--text-secondary);">—</span></div>
+          </div>
+          <div class="rehearsal-timeline" id="rehearsal-timeline">
+            <!-- Populated dynamically with rehearsal marks [3], [11], [17]... -->
+          </div>
+        </div>
+
+        <!-- Detected Pages & Target Score Staves Table -->
+        <div class="roster-table-wrap">
+          <table class="roster-table">
+            <thead>
+              <tr>
+                <th>Pg #</th>
+                <th>Type</th>
+                <th>Abbr</th>
+                <th>Detected Corner / Header</th>
+                <th>Key / Transp.</th>
+                <th>Target Score Stave(s) (Separate Staves in XML)</th>
+                <th>Measure Check</th>
+                <th>Page Status</th>
+              </tr>
+            </thead>
+            <tbody id="roster-tbody">
+              <tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:16px;">Select a PDF above to stream page &amp; instrument classifications...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+
+    <!-- =====================================================================
+         ZONE C: COMPACT ISSUE-QUEUE TABLE
+         ===================================================================== -->
+    <section class="queue-section">
+      <div class="queue-toolbar">
+        <div class="tab-group">
+          <button class="tab-btn active" id="tab-needs-review" onclick="switchQueueTab('needs_review')">
+            Needs Review (Active Queue)
+            <span class="tab-count" id="count-needs-review">0</span>
+          </button>
+          <button class="tab-btn" id="tab-resolved" onclick="switchQueueTab('resolved')">
+            Completed / Auto-Resolved
+            <span class="tab-count" id="count-resolved">0</span>
+          </button>
+        </div>
+
+        <div class="filter-pills" id="category-filters">
+          <button class="filter-pill active" onclick="setCategoryFilter('ALL', this)">All Categories</button>
+          <button class="filter-pill" onclick="setCategoryFilter('Measure Alignment', this)">Measure Alignment</button>
+          <button class="filter-pill" onclick="setCategoryFilter('Score vs. Part Conflict', this)">Score vs. Part</button>
+          <button class="filter-pill" onclick="setCategoryFilter('Voice Split (div./a2)', this)">Voice Split (div./a2)</button>
+          <button class="filter-pill" onclick="setCategoryFilter('Low-Confidence Note', this)">Low-Confidence Note</button>
+          <button class="filter-pill" onclick="setCategoryFilter('Page & Part Mapping', this)">Page / Duplicate</button>
+        </div>
+      </div>
+
+      <div tabindex="0" role="region" aria-label="OMR Issue Review Queue" class="table-wrapper">
+        <table class="issue-table">
+          <thead>
+            <tr>
+              <th>Part • m,b</th>
+              <th>Category &amp; Ensemble Context</th>
+              <th>Original PDF Measure Crop(s)</th>
+              <th>Suggested Fix &amp; Confidence</th>
+              <th>Quick Actions &amp; Tweak</th>
+            </tr>
+          </thead>
+          <tbody id="issue-tbody">
+            <tr>
+              <td colspan="5" style="text-align:center; padding:32px; color:var(--text-muted);">
+                Loading workspace PDFs...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Zoom Modal for inspecting Measure Crops -->
+  <div class="zoom-backdrop" id="zoom-modal" onclick="closeZoomModal()">
+    <div class="zoom-card" onclick="event.stopPropagation()">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong id="zoom-title">Measure Crop Preview</strong>
+        <button class="btn btn-sm" onclick="closeZoomModal()">✕ Close</button>
+      </div>
+      <img id="zoom-img" src="" alt="Enlarged PDF Measure Crop" />
+    </div>
+  </div>
+
+  <script>
+    let state = {
+      files: [],
+      pdfName: null,
+      engineMode: "engraved",
+      threshold: 90,
+      activeTab: "needs_review",   // 'needs_review' or 'resolved'
+      categoryFilter: "ALL",
+      rehearsalFilter: null,
+      structure: {},
+      pages: [],
+      issues: [],
+      openTweakRowId: null,
+      selectedBeatByIssue: {},
+      eventSource: null,
+    };
+
+    const API_BASE = window.location.protocol === "file:" ? "http://127.0.0.1:8765" : "";
+
+    async function initApp() {
+      if (window.location.protocol === "file:") {
+        try {
+          const ping = await fetch(`${API_BASE}/api/files`);
+          if (ping.ok) {
+            window.location.replace("http://127.0.0.1:8765/");
+            return;
+          }
+        } catch (err) {
+          document.getElementById("status-text").textContent = "Offline — Double-click 'Parts to XML.app' to start";
+          document.getElementById("issue-tbody").innerHTML = `
+            <tr>
+              <td colspan="5" style="text-align:center; padding:34px; color:var(--text-primary);">
+                <strong>Local OMR Backend Not Running</strong><br/>
+                <span style="color:var(--text-secondary); font-size:13px;">
+                  Double-click <strong>Parts to XML.app</strong> in the project folder (or open <code>http://127.0.0.1:8765</code> once started) so the Python + Audiveris backend can process your PDFs.
+                </span>
+              </td>
+            </tr>
+          `;
+          return;
+        }
+      }
+      const res = await fetch(`${API_BASE}/api/files`);
+      const data = await res.json();
+      state.files = data.files || [];
+
+      const sel = document.getElementById("pdf-select");
+      sel.innerHTML = "";
+      state.files.forEach((f) => {
+        const opt = document.createElement("option");
+        opt.value = f.filename;
+        opt.textContent = `${f.filename} (${f.pages} pg • ${f.size_mb} MB)`;
+        sel.appendChild(opt);
+      });
+
+      sel.addEventListener("change", () => {
+        const chosen = state.files.find((x) => x.filename === sel.value);
+        if (chosen) {
+          document.getElementById("engine-select").value = chosen.recommended_mode;
+        }
+        startStreamingPipeline();
+      });
+
+      // Default to Jubilate - Parts.pdf if present, otherwise first file
+      const jub = state.files.find((f) => f.filename.toLowerCase().includes("jubilate"));
+      if (jub) {
+        sel.value = jub.filename;
+        document.getElementById("engine-select").value = jub.recommended_mode;
+      }
+
+      if (state.files.length > 0) {
+        startStreamingPipeline();
+      }
+    }
+
+    async function handleUploadPDF(ev) {
+      const file = ev.target.files[0];
+      if (!file) return;
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/upload", { method: "POST", body: formData });
+      const data = await res.json();
+      await initApp();
+      document.getElementById("pdf-select").value = data.filename;
+      startStreamingPipeline();
+    }
+
+    function startStreamingPipeline() {
+      const filename = document.getElementById("pdf-select").value;
+      if (!filename) return;
+      const engineMode = document.getElementById("engine-select").value;
+      const threshold = parseInt(document.getElementById("threshold-slider").value, 10);
+
+      if (state.eventSource) {
+        state.eventSource.close();
+      }
+
+      state.pdfName = filename;
+      state.engineMode = engineMode;
+      state.threshold = threshold;
+      state.pages = [];
+      state.issues = [];
+      state.rehearsalFilter = null;
+      state.openTweakRowId = null;
+
+      document.getElementById("status-dot").classList.add("processing");
+      document.getElementById("status-text").textContent = "Starting OMR Stream...";
+      document.getElementById("progress-fill").style.width = "4%";
+      document.getElementById("roster-tbody").innerHTML = "";
+      document.getElementById("issue-tbody").innerHTML = "";
+
+      const url = `/api/stream?filename=${encodeURIComponent(filename)}&engine_mode=${encodeURIComponent(engineMode)}&threshold=${threshold}`;
+      const es = new EventSource(url);
+      state.eventSource = es;
+
+      es.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.type === "start") {
+          document.getElementById("status-text").textContent = `Scanning 0 / ${msg.total_pages} pages...`;
+        } else if (msg.type === "page_processed") {
+          state.pages.push(msg.page_info);
+          state.structure = msg.structure;
+          if (msg.new_issues && msg.new_issues.length > 0) {
+            state.issues.push(...msg.new_issues);
+          }
+          const pct = Math.round((msg.processed_pages / msg.total_pages) * 100);
+          document.getElementById("progress-fill").style.width = `${pct}%`;
+          document.getElementById("status-text").textContent = `Streaming: ${msg.processed_pages}/${msg.total_pages} pg`;
+          renderZoneB();
+          renderZoneC();
+        } else if (msg.type === "complete") {
+          document.getElementById("status-dot").classList.remove("processing");
+          document.getElementById("status-text").textContent = `Complete (${msg.total_pages} pages)`;
+          document.getElementById("progress-fill").style.width = "100%";
+          es.close();
+          // Collapse roster bar slightly if user wants more room, or keep open
+          renderZoneB();
+          renderZoneC();
+        }
+      };
+
+      es.onerror = () => {
+        document.getElementById("status-dot").classList.remove("processing");
+        es.close();
+      };
+    }
+
+    function renderZoneB() {
+      const s = state.structure || {};
+      document.getElementById("stat-piece-title").textContent = s.title || state.pdfName || "Loaded Piece";
+
+      // Count unique target staves across non-duplicate part pages
+      const uniqueStaves = new Set();
+      let dupCount = 0;
+      let scorePages = 0;
+      let partPages = 0;
+      state.pages.forEach((p) => {
+        if (p.is_duplicate) dupCount++;
+        if (p.page_type === "score") scorePages++;
+        else {
+          partPages++;
+          if (!p.is_duplicate && p.split_staves) {
+            p.split_staves.forEach((st) => uniqueStaves.add(st.stave_id));
+          }
+        }
+      });
+
+      document.getElementById("stat-staves").textContent = `${uniqueStaves.size} Score Staves`;
+      document.getElementById("stat-pages").textContent = `${state.pages.length} Pages (${partPages} Part${ scorePages > 0 ? `, ${scorePages} Score` : "" })`;
+      document.getElementById("stat-measures").textContent = `${s.total_measures || "—"} Measures`;
+
+      const dupEl = document.getElementById("stat-duplicates");
+      if (dupCount > 0) {
+        dupEl.style.display = "inline-block";
+        dupEl.textContent = `${dupCount} Duplicate Pg Skipped`;
+      } else {
+        dupEl.style.display = "none";
+      }
+
+      document.getElementById("struct-time-key").textContent = `${s.time_signature || "4/4"} • ${s.concert_key || "Concert"}`;
+      document.getElementById("struct-tempo").textContent = s.tempo || "—";
+      document.getElementById("struct-roadmap").textContent = s.roadmap || "—";
+
+      // Rehearsal timeline chips
+      const tl = document.getElementById("rehearsal-timeline");
+      const marks = s.rehearsal_marks || [];
+      tl.innerHTML = `<span style="font-size:11.5px; font-weight:700; color:var(--text-secondary); margin-right:4px;">Rehearsal Anchors:</span>`;
+      marks.forEach((rm) => {
+        const btn = document.createElement("button");
+        btn.className = "reh-chip" + (state.rehearsalFilter === rm.measure ? " active" : "");
+        btn.innerHTML = `[${rm.label}] <span class="m-sub">m.${rm.measure}</span>`;
+        btn.title = "Click to filter queue near this rehearsal mark";
+        btn.onclick = () => {
+          state.rehearsalFilter = state.rehearsalFilter === rm.measure ? null : rm.measure;
+          renderZoneB();
+          renderZoneC();
+        };
+        tl.appendChild(btn);
+      });
+
+      // Roster Table rows
+      const tbody = document.getElementById("roster-tbody");
+      tbody.innerHTML = state.pages.map((p) => {
+        const stavesHtml = p.page_type === "score"
+          ? `<span style="color:var(--text-muted)">Reference Full Score (Used for Error Checking)</span>`
+          : (p.split_staves || []).map((st) => `<span class="stave-pill">${st.abbr} (${st.name})</span>`).join("");
+
+        const expectedM = s.total_measures || 98;
+        const detM = p.detected_measures || expectedM;
+        const mBadge = p.page_type === "score"
+          ? `<span style="color:var(--text-muted)">Ref</span>`
+          : (detM === expectedM
+              ? `<span style="color:var(--success-text); font-weight:700;">✓ ${detM}/${expectedM}</span>`
+              : `<span style="color:var(--warn-text); font-weight:700;">⚠ ${detM}/${expectedM}</span>`);
+
+        const dupToggle = p.is_duplicate
+          ? `<button class="btn btn-sm" style="background:#fee2e2; color:#991b1b; border-color:#fca5a5;" onclick="toggleDuplicatePage(${p.page_number}, false)">Skipped (Dup of p.${p.duplicate_of || prevPage(p.page_number)}) • Undo</button>`
+          : `<span style="color:var(--success-text); font-weight:600;">Active (pg ${p.part_page_num})</span>`;
+
+        return `
+          <tr class="${p.is_duplicate ? 'dup-row' : ''}">
+            <td><strong>p.${p.page_number}</strong></td>
+            <td><span class="summary-stat-pill">${p.page_type === 'score' ? 'Score' : 'Part'}</span></td>
+            <td><span class="abbr-badge">${p.abbr}</span></td>
+            <td>${p.detected_header}</td>
+            <td><strong>${p.key_label}</strong> (${p.clef})</td>
+            <td>${stavesHtml}</td>
+            <td>${mBadge}</td>
+            <td>${dupToggle}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function prevPage(pnum) {
+      return Math.max(1, pnum - 1);
+    }
+
+    async function toggleDuplicatePage(pageNumber, isDup) {
+      await fetch("/api/roster/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ page_number: pageNumber, is_duplicate: isDup }),
+      });
+      const p = state.pages.find((x) => x.page_number === pageNumber);
+      if (p) p.is_duplicate = isDup;
+      renderZoneB();
+    }
+
+    function switchQueueTab(tab) {
+      state.activeTab = tab;
+      document.getElementById("tab-needs-review").classList.toggle("active", tab === "needs_review");
+      document.getElementById("tab-resolved").classList.toggle("active", tab === "resolved");
+      renderZoneC();
+    }
+
+    function setCategoryFilter(cat, btnEl) {
+      state.categoryFilter = cat;
+      document.querySelectorAll("#category-filters .filter-pill").forEach((b) => b.classList.remove("active"));
+      btnEl.classList.add("active");
+      renderZoneC();
+    }
+
+    function handleThresholdPreview(val) {
+      document.getElementById("threshold-val").textContent = val;
+    }
+
+    async function handleThresholdCommit(val) {
+      const thresh = parseInt(val, 10);
+      state.threshold = thresh;
+      const res = await fetch(`/api/threshold?threshold=${thresh}`, { method: "POST" });
+      const data = await res.json();
+      state.issues = data.issues || state.issues;
+      renderZoneC();
+    }
+
+    function getCategoryBadgeClass(cat) {
+      if (cat.includes("Alignment")) return "cat-align";
+      if (cat.includes("Score")) return "cat-score";
+      if (cat.includes("Split")) return "cat-split";
+      if (cat.includes("Note")) return "cat-note";
+      return "cat-page";
+    }
+
+    function getConfidenceClass(conf) {
+      if (conf >= state.threshold) return "conf-high";
+      if (conf >= 78) return "conf-med";
+      return "conf-low";
+    }
+
+    function renderZoneC() {
+      const needsReviewList = state.issues.filter((i) => i.status === "needs_review");
+      const resolvedList = state.issues.filter((i) => i.status !== "needs_review");
+
+      document.getElementById("count-needs-review").textContent = needsReviewList.length;
+      document.getElementById("count-resolved").textContent = resolvedList.length;
+
+      let activeItems = state.activeTab === "needs_review" ? needsReviewList : resolvedList;
+
+      if (state.categoryFilter !== "ALL") {
+        activeItems = activeItems.filter((i) => i.category === state.categoryFilter);
+      }
+
+      if (state.rehearsalFilter !== null) {
+        activeItems = activeItems.filter((i) => Math.abs(i.measure - state.rehearsalFilter) <= 8);
+      }
+
+      const tbody = document.getElementById("issue-tbody");
+      if (activeItems.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="5" style="text-align:center; padding:34px; color:var(--text-muted);">
+              ${state.activeTab === "needs_review"
+                ? "🎉 All items in this view meet your confidence threshold! Switch to 'Completed / Auto-Resolved' to inspect or undo any decision."
+                : "No resolved items yet."}
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = activeItems.map((iss) => {
+        const isTweakOpen = state.openTweakRowId === iss.id;
+        const selectedBeatIdx = state.selectedBeatByIssue[iss.id] || 0;
+        const currentBeat = (iss.beats && iss.beats[selectedBeatIdx]) ? iss.beats[selectedBeatIdx] : { beat: "1", pitch: "E♮5", duration: "quarter", accidental: "♮" };
+
+        // Coupled ensemble pill
+        const coupledHtml = (iss.ensemble_group_id && iss.ensemble_members && iss.ensemble_members.length > 1)
+          ? `<div class="coupled-pill" onmouseenter="highlightGroup('${iss.ensemble_group_id}', true)" onmouseleave="highlightGroup('${iss.ensemble_group_id}', false)" title="Confirming this part propagates concert-pitch confidence across all coupled parts at m.${iss.measure},${iss.beat}">
+               🔗 Coupled (${iss.ensemble_members.join(", ")})
+             </div>`
+          : "";
+
+        // Crops (Part crop + optional Reference Score crop)
+        const partCropHtml = iss.crop_url
+          ? `<div class="crop-box" onclick="openZoomModal('${iss.crop_url}', '${iss.abbr} • m.${iss.measure},${iss.beat} (Part p.${iss.page_number})')">
+               <span class="crop-tag">PART (${iss.abbr})</span>
+               <img src="${iss.crop_url}" alt="Part measure crop" loading="lazy" />
+             </div>`
+          : `<div style="color:var(--text-muted); font-size:11.5px;">No crop</div>`;
+
+        const scoreCropHtml = iss.score_crop_url
+          ? `<div class="crop-box" onclick="openZoomModal('${iss.score_crop_url}', 'Full Score Reference • m.${iss.measure},${iss.beat}')">
+               <span class="crop-tag score-tag">SCORE REF</span>
+               <img src="${iss.score_crop_url}" alt="Reference score measure crop" loading="lazy" />
+             </div>`
+          : "";
+
+        // Beats preview strip (highlight the specific beat in question to match the amber crop highlight)
+        const beatsPreviewHtml = (iss.beats || []).map((b, bIdx) => {
+          const isTargetBeat = String(b.beat) === String(iss.beat);
+          const hlStyle = isTargetBeat
+            ? "background:#fef3c7; border-color:#d97706; color:#92400e; font-weight:700;"
+            : "";
+          return `<span class="beat-mini-pill" style="${hlStyle}">b${b.beat}: <strong>${b.pitch}</strong> (${b.duration})</span>`;
+        }).join("");
+
+        // Action buttons
+        let actionsHtml = "";
+        if (state.activeTab === "needs_review") {
+          const btns = (iss.actions || []).map((act) =>
+            `<button class="btn btn-sm ${act.primary ? 'btn-primary' : ''}" onclick="resolveIssue('${iss.id}', '${act.id}', '${act.concert_pitch || ''}')">
+               ${act.primary ? '✓ ' : ''}${act.label}
+             </button>`
+          ).join("");
+          actionsHtml = `
+            <div class="action-btn-group">
+              ${btns}
+              <button class="btn btn-sm" onclick="toggleTweakDrawer('${iss.id}')">
+                ${isTweakOpen ? '▲ Close Tweak' : '🛠 Tweak...'}
+              </button>
+            </div>
+          `;
+        } else {
+          actionsHtml = `
+            <div style="display:flex; flex-direction:column; gap:5px;">
+              <span style="font-size:11.5px; color:var(--success-text); font-weight:600;">✓ ${iss.resolution || 'Resolved'}</span>
+              <div>
+                <button class="btn btn-sm" onclick="undoResolution('${iss.id}')">↩ Move Back to Review Queue</button>
+              </div>
+            </div>
+          `;
+        }
+
+        // Inline Tweak Drawer HTML
+        const beatSelectorChips = (iss.beats || []).map((b, idx) =>
+          `<button class="beat-edit-chip ${idx === selectedBeatIdx ? 'selected' : ''}" onclick="selectBeatForTweak('${iss.id}', ${idx})">
+             Beat ${b.beat}: ${b.pitch} (${b.duration})
+           </button>`
+        ).join("");
+
+        const multirestControl = iss.multirest_count !== null && iss.multirest_count !== undefined
+          ? `<div style="margin-top:8px; display:flex; align-items:center; gap:6px;">
+               <label style="font-size:12px; font-weight:600;">Multi-Measure Rest Bars:</label>
+               <input type="number" min="1" max="64" value="${iss.multirest_count}" style="width:64px" onchange="applyTweak('${iss.id}', 'set_multirest', 0, null, this.value)" />
+             </div>`
+          : "";
+
+        return `
+          <tr class="issue-row" data-group="${iss.ensemble_group_id || ''}" id="row-${iss.id}">
+            <!-- Column 1: Compact Abbr + measure,beat -->
+            <th scope="row" class="col-loc">
+              <div class="loc-main">
+                <span class="abbr-badge" title="${iss.part_name}">${iss.abbr}</span>
+                <span class="mb-coord" title="Measure ${iss.measure}, Beat ${iss.beat}">${iss.measure},${iss.beat}</span>
+              </div>
+              <div class="loc-sub">
+                <span>${iss.rehearsal_ref}</span>
+                <span>• p.${iss.page_number}</span>
+              </div>
+            </th>
+
+            <!-- Column 2: Category & Reason -->
+            <td class="col-reason">
+              <span class="cat-badge ${getCategoryBadgeClass(iss.category)}">${iss.category}</span>
+              <div class="reason-text">${iss.reason}</div>
+              ${coupledHtml}
+            </td>
+
+            <!-- Column 3: Original PDF Measure Crops -->
+            <td class="col-crop">
+              <div class="crop-stack">
+                ${partCropHtml}
+                ${scoreCropHtml}
+              </div>
+            </td>
+
+            <!-- Column 4: Suggested Fix & Confidence % -->
+            <td class="col-fix">
+              <div class="fix-header">
+                <span class="fix-label">${iss.suggested_fix}</span>
+                <span class="conf-badge ${getConfidenceClass(iss.confidence)}">${iss.confidence}%</span>
+              </div>
+              <div class="beat-strip-preview">${beatsPreviewHtml}</div>
+            </td>
+
+            <!-- Column 5: Quick Action Buttons -->
+            <td class="col-actions">
+              ${actionsHtml}
+            </td>
+          </tr>
+
+          <!-- Expandable Surgical Tweak Drawer (Rhythm/Beat Shifter + Pitch/Accidental Picker) -->
+          <tr class="tweak-drawer-row ${isTweakOpen ? 'open' : ''}" id="tweak-${iss.id}">
+            <td colspan="5" class="tweak-drawer-cell">
+              <div style="margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <div>
+                  <strong>Surgical Measure Editor — ${iss.abbr} (m.${iss.measure}, beat ${iss.beat})</strong>
+                  <span style="color:var(--text-muted); font-size:12px; margin-left:8px;">Select a beat below to shift rhythms or change pitch/accidental before XML export:</span>
+                </div>
+                <button class="btn btn-primary btn-sm" onclick="resolveIssue('${iss.id}', 'custom_tweak', '${iss.concert_pitch || ''}', '${iss.suggested_fix}')">
+                  ✓ Confirm &amp; Propagate Tweaked Measure
+                </button>
+              </div>
+
+              <div class="beat-selector-row">
+                ${beatSelectorChips}
+              </div>
+
+              <div class="tweak-grid">
+                <!-- Tool 1: Rhythm & Beat Shifter -->
+                <div>
+                  <div class="tweak-card-title">
+                    <span>1. Rhythm &amp; Beat Shifter</span>
+                    <span style="font-size:11px; color:var(--text-muted);">Slide notes across beats</span>
+                  </div>
+                  <div class="pitch-btn-bar">
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'slide_left', ${selectedBeatIdx})">◀ Slide Notes Left (-1b)</button>
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'slide_right', ${selectedBeatIdx})">Slide Notes Right (+1b) ▶</button>
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'insert_rest', ${selectedBeatIdx})">+ Insert Rest Beat</button>
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'delete_beat', ${selectedBeatIdx})">✕ Delete Beat</button>
+                  </div>
+                  <div style="margin-top:8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <label style="font-size:12px; font-weight:600;">Beat Duration:</label>
+                    ${["16th", "8th", "quarter", "half", "dotted-half", "whole"].map((d) =>
+                      `<button class="btn btn-sm ${currentBeat.duration === d ? 'btn-primary' : ''}" onclick="applyTweak('${iss.id}', 'set_beat_duration', ${selectedBeatIdx}, '${d}')">${d}</button>`
+                    ).join("")}
+                  </div>
+                  ${multirestControl}
+                </div>
+
+                <!-- Tool 2: Pitch & Accidental Picker -->
+                <div>
+                  <div class="tweak-card-title">
+                    <span>2. Pitch &amp; Accidental Picker</span>
+                    <span style="font-size:11px; color:var(--text-muted);">Key: ${iss.transpose_chromatic === 0 ? 'Concert' : (iss.transpose_chromatic === -2 ? 'B♭ (+2st)' : 'Transposed')}</span>
+                  </div>
+                  <div class="pitch-btn-bar" style="margin-bottom:8px;">
+                    <span style="font-size:12px; font-weight:600; margin-right:4px;">Accidental:</span>
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'set_beat_accidental', ${selectedBeatIdx}, 'none')">Key Sig (None)</button>
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'set_beat_accidental', ${selectedBeatIdx}, '♯')">♯ Sharp</button>
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'set_beat_accidental', ${selectedBeatIdx}, '♭')">♭ Flat</button>
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'set_beat_accidental', ${selectedBeatIdx}, '♮')">♮ Natural</button>
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'shift_octave', ${selectedBeatIdx}, 'up')">Octave ▲</button>
+                    <button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'shift_octave', ${selectedBeatIdx}, 'down')">Octave ▼</button>
+                  </div>
+                  <div class="pitch-btn-bar">
+                    <span style="font-size:12px; font-weight:600; margin-right:4px;">Set Note (Letter+Octave):</span>
+                    ${["C5", "D5", "E5", "F5", "G5", "A5", "B4", "A4", "G4", "F4"].map((pName) =>
+                      `<button class="btn btn-sm" onclick="applyTweak('${iss.id}', 'set_beat_pitch', ${selectedBeatIdx}, '${pName}')">${pName}</button>`
+                    ).join("")}
+                  </div>
+                </div>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function highlightGroup(groupId, on) {
+      if (!groupId) return;
+      document.querySelectorAll(`tr.issue-row[data-group="${groupId}"]`).forEach((row) => {
+        row.classList.toggle("coupled-highlight", on);
+      });
+    }
+
+    function toggleTweakDrawer(issueId) {
+      state.openTweakRowId = state.openTweakRowId === issueId ? null : issueId;
+      renderZoneC();
+    }
+
+    function selectBeatForTweak(issueId, beatIdx) {
+      state.selectedBeatByIssue[issueId] = beatIdx;
+      renderZoneC();
+    }
+
+    async function applyTweak(issueId, operation, beatIndex, value = null, multirestCount = null) {
+      const res = await fetch("/api/tweak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          issue_id: issueId,
+          operation,
+          beat_index: beatIndex,
+          value: value ? String(value) : null,
+          multirest_count: multirestCount !== null ? parseInt(multirestCount, 10) : null,
+          threshold: state.threshold,
+        }),
+      });
+      const data = await res.json();
+      const idx = state.issues.findIndex((x) => x.id === issueId);
+      if (idx !== -1 && data.issue) {
+        state.issues[idx] = data.issue;
+      }
+      renderZoneC();
+    }
+
+    async function resolveIssue(issueId, actionId, concertPitch = "", customLabel = null) {
+      const res = await fetch("/api/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          issue_id: issueId,
+          action_id: actionId,
+          concert_pitch: concertPitch || null,
+          custom_label: customLabel,
+          threshold: state.threshold,
+        }),
+      });
+      const data = await res.json();
+
+      // Update resolved issue in state
+      if (data.resolved_issue) {
+        const idx = state.issues.findIndex((x) => x.id === issueId);
+        if (idx !== -1) state.issues[idx] = data.resolved_issue;
+      }
+
+      if (data.pages) {
+        state.pages = data.pages;
+      }
+
+      // Apply propagated updates to coupled ensemble parts!
+      const updates = data.propagated_updates || [];
+      let autoResolvedNames = [];
+      let boostedNames = [];
+      updates.forEach((u) => {
+        const oIdx = state.issues.findIndex((x) => x.id === u.id);
+        if (oIdx !== -1) {
+          state.issues[oIdx].confidence = u.new_confidence;
+          state.issues[oIdx].status = u.status;
+          state.issues[oIdx].suggested_fix = u.suggested_fix;
+          state.issues[oIdx].resolution = u.resolution;
+          if (u.status === "auto_resolved") {
+            autoResolvedNames.push(`${u.abbr} (${u.old_confidence}% → ${u.new_confidence}%)`);
+          } else {
+            boostedNames.push(`${u.abbr} (${u.old_confidence}% → ${u.new_confidence}%)`);
+          }
+        }
+      });
+
+      if (updates.length > 0) {
+        const banner = document.getElementById("propagation-banner");
+        const txt = document.getElementById("propagation-text");
+        let msgParts = [`<strong>🔗 Cross-Part Ensemble Consensus Updated:</strong> Confirming <strong>${data.resolved_issue.loc_compact}</strong> propagated concert-pitch/structural confidence to ${updates.length} coupled part(s).`];
+        if (autoResolvedNames.length > 0) {
+          msgParts.push(`Auto-Resolved (≥${state.threshold}%): <strong>${autoResolvedNames.join(", ")}</strong>.`);
+        }
+        if (boostedNames.length > 0) {
+          msgParts.push(`Boosted in Queue: <strong>${boostedNames.join(", ")}</strong>.`);
+        }
+        txt.innerHTML = msgParts.join(" ");
+        banner.classList.add("visible");
+      }
+
+      if (state.openTweakRowId === issueId) {
+        state.openTweakRowId = null;
+      }
+
+      renderZoneB();
+      renderZoneC();
+    }
+
+    async function undoResolution(issueId) {
+      const res = await fetch("/api/undo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ issue_id: issueId }),
+      });
+      const data = await res.json();
+      if (data.issue) {
+        const idx = state.issues.findIndex((x) => x.id === issueId);
+        if (idx !== -1) state.issues[idx] = data.issue;
+      }
+      renderZoneC();
+    }
+
+    function openZoomModal(src, title) {
+      document.getElementById("zoom-img").src = src;
+      document.getElementById("zoom-title").textContent = title;
+      document.getElementById("zoom-modal").classList.add("open");
+    }
+
+    function closeZoomModal() {
+      document.getElementById("zoom-modal").classList.remove("open");
+    }
+
+    function exportMusicXML() {
+      window.location.href = "/api/export";
+    }
+
+    window.addEventListener("DOMContentLoaded", initApp);
+  </script>
+</body>
+</html>
