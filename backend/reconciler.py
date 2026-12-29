@@ -995,53 +995,72 @@ def generate_page_issues(
                 ],
             })
 
-    # 2. Combined Stave / Divisi Voice Splitting (e.g. '1st and 3rd Horn in F' or chordal dyads)
+    # 2. Combined Stave / Divisi Voice Splitting (e.g. '1st and 3rd Horn in F' or genuine chordal divisi)
     if page_info["is_combined"] or (aud_res and aud_res.get("divisi_measures")):
-        div_m = aud_res["divisi_measures"][0] if (aud_res and aud_res.get("divisi_measures")) else 9
-        div_beats = ext_m.get(div_m) or []
-        div_b_num = 1.0
-        for b_item in div_beats:
-            if "/" in str(b_item.get("pitch", "")):
-                try:
-                    div_b_num = float(b_item["beat"])
-                except ValueError:
-                    div_b_num = 1.0
-                break
-        crop_url = extract_crop_for_measure(
-            rgb, systems, measure_layout, div_m, div_b_num,
-            f"{pdf_tag}_p{pnum}_m{div_m}_div_hl", target_ql=target_ql,
-        )
-        stave_names = [s["abbr"] for s in page_info["split_staves"]]
-        target_desc = f"Top → {stave_names[0]}, Bottom → {stave_names[1]}" if len(stave_names) >= 2 else f"Split Voices 1 & 2 on {abbr}"
-        issues.append({
-            "id": f"{pdf_tag}_p{pnum}_m{div_m}_div",
-            "page_number": pnum,
-            "abbr": abbr,
-            "part_name": part_name,
-            "measure": div_m,
-            "beat": div_b_num,
-            "loc_compact": f"{abbr} • {div_m},{int(div_b_num) if div_b_num == int(div_b_num) else div_b_num}",
-            "rehearsal_ref": f"m.{div_m}",
-            "category": "Voice Split (div./a2)",
-            "reason": f"Two-voice dyad / combined stave on {abbr} at m.{div_m} (highlighted). Route unison to Both (a2) and split dyads top/bottom.",
-            "crop_url": crop_url,
-            "score_crop_url": None,
-            "suggested_fix": f"{target_desc} (Unison → a2)",
-            "confidence": 85,
-            "status": "needs_review",
-            "resolution": None,
-            "actions": [
-                {"id": "split_a2", "label": "Split Top/Bot + Unison a2", "primary": True},
-                {"id": "stave_1_only", "label": "Unison → Stave 1 Only", "primary": False},
-            ],
-            "ensemble_group_id": None,
-            "concert_pitch": None,
-            "transpose_chromatic": trans_c,
-            "multirest_count": None,
-            "beats": div_beats or [
-                {"beat": "1", "pitch": "E5 / C5", "duration": "half", "quarter_length": 2.0, "accidental": None},
-            ],
-        })
+        cand_div_measures = [
+            m_i for m_i in (aud_res.get("divisi_measures", []) if aud_res else [])
+            if m_i in ext_m and any("/" in str(b.get("pitch", "")) for b in ext_m[m_i])
+        ]
+        # On single-player parts, require genuine divisi (>=2 dyads in the bar or >=2 divisi bars on the page)
+        # so stray OMR chord artifacts on rests/time-signatures don't trigger false Voice Split prompts.
+        should_emit_div = False
+        div_m: Optional[int] = None
+        if cand_div_measures:
+            best_m = max(
+                cand_div_measures,
+                key=lambda m_i: sum(1 for b in ext_m[m_i] if "/" in str(b.get("pitch", ""))),
+            )
+            dyad_count = sum(1 for b in ext_m[best_m] if "/" in str(b.get("pitch", "")))
+            if page_info["is_combined"] or dyad_count >= 2 or len(cand_div_measures) >= 2:
+                div_m = best_m
+                should_emit_div = True
+        elif page_info["is_combined"] and 9 in ext_m and any(b.get("pitch") != "Rest" for b in ext_m[9]):
+            div_m = 9
+            should_emit_div = True
+
+        if should_emit_div and div_m is not None:
+            div_beats = ext_m.get(div_m) or []
+            div_b_num = 1.0
+            for b_item in div_beats:
+                if "/" in str(b_item.get("pitch", "")):
+                    try:
+                        div_b_num = float(b_item["beat"])
+                    except ValueError:
+                        div_b_num = 1.0
+                    break
+            crop_url = extract_crop_for_measure(
+                rgb, systems, measure_layout, div_m, div_b_num,
+                f"{pdf_tag}_p{pnum}_m{div_m}_div_hl", target_ql=target_ql,
+            )
+            stave_names = [s["abbr"] for s in page_info["split_staves"]]
+            target_desc = f"Top → {stave_names[0]}, Bottom → {stave_names[1]}" if len(stave_names) >= 2 else f"Split Voices 1 & 2 on {abbr}"
+            issues.append({
+                "id": f"{pdf_tag}_p{pnum}_m{div_m}_div",
+                "page_number": pnum,
+                "abbr": abbr,
+                "part_name": part_name,
+                "measure": div_m,
+                "beat": div_b_num,
+                "loc_compact": f"{abbr} • {div_m},{int(div_b_num) if div_b_num == int(div_b_num) else div_b_num}",
+                "rehearsal_ref": f"m.{div_m}",
+                "category": "Voice Split (div./a2)",
+                "reason": f"Two-voice dyad / combined stave on {abbr} at m.{div_m} (highlighted). Route unison to Both (a2) and split dyads top/bottom.",
+                "crop_url": crop_url,
+                "score_crop_url": None,
+                "suggested_fix": f"{target_desc} (Unison → a2)",
+                "confidence": 85,
+                "status": "needs_review",
+                "resolution": None,
+                "actions": [
+                    {"id": "split_a2", "label": "Split Top/Bot + Unison a2", "primary": True},
+                    {"id": "stave_1_only", "label": "Unison → Stave 1 Only", "primary": False},
+                ],
+                "ensemble_group_id": None,
+                "concert_pitch": None,
+                "transpose_chromatic": trans_c,
+                "multirest_count": None,
+                "beats": div_beats,
+            })
 
     # 3. Key-Signature-Aware Pitch / Step Verification at Rehearsal [A] (Measure 9)
     # Uses ONLY the clean Letter+Octave combination (e.g. 'Confirm E5' vs 'Use D5' in Key of Db)

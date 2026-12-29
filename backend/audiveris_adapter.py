@@ -273,21 +273,45 @@ def extract_mxl_layout_and_metadata(mxl_paths: List[str]) -> Dict:
             w_val = float(w_str) if w_str is not None else None
 
             # Extract per-note default-x and explicit <accidental> by beat
+            # Skips <grace/> and <cue/> notes, tracks <backup>/<forward>, and prefers pitched notes over rests.
             beat_x_fracs: Dict[str, float] = {}
+            beat_x_is_note: Dict[str, bool] = {}
             explicit_accs: Dict[str, str] = {}
             cur_beat = 1.0
-            for n_el in m_el.findall("note"):
-                is_chord = n_el.find("chord") is not None
-                dur_txt = n_el.findtext("duration")
+            for child in m_el:
+                tag = child.tag
+                if tag == "backup":
+                    dur_txt = child.findtext("duration")
+                    ql = (float(dur_txt) / divisions) if (dur_txt and divisions > 0) else 0.0
+                    cur_beat = max(1.0, round(cur_beat - ql, 2))
+                    continue
+                if tag == "forward":
+                    dur_txt = child.findtext("duration")
+                    ql = (float(dur_txt) / divisions) if (dur_txt and divisions > 0) else 0.0
+                    cur_beat = round(cur_beat + ql, 2)
+                    continue
+                if tag != "note":
+                    continue
+                # Skip grace notes and cue-sized notes completely
+                if child.find("grace") is not None or child.find("cue") is not None:
+                    continue
+                if child.attrib.get("size") == "cue":
+                    continue
+
+                is_chord = child.find("chord") is not None
+                is_rest = child.find("rest") is not None
+                dur_txt = child.findtext("duration")
                 ql = (float(dur_txt) / divisions) if (dur_txt and divisions > 0) else 0.0
                 b_key = str(int(round(cur_beat))) if abs(cur_beat - round(cur_beat)) < 0.05 else f"{cur_beat:.1f}"
 
-                nx_str = n_el.attrib.get("default-x")
-                if nx_str is not None and w_val and w_val > 0 and b_key not in beat_x_fracs:
-                    beat_x_fracs[b_key] = min(0.94, max(0.06, float(nx_str) / w_val))
+                nx_str = child.attrib.get("default-x")
+                if nx_str is not None and w_val and w_val > 0:
+                    if b_key not in beat_x_fracs or (not is_rest and not beat_x_is_note.get(b_key, False)):
+                        beat_x_fracs[b_key] = min(0.94, max(0.06, float(nx_str) / w_val))
+                        beat_x_is_note[b_key] = not is_rest
 
-                acc_txt = n_el.findtext("accidental")
-                if acc_txt:
+                acc_txt = child.findtext("accidental")
+                if acc_txt and not is_rest:
                     acc_sym = "♯" if "sharp" in acc_txt else ("♭" if "flat" in acc_txt else ("♮" if "natural" in acc_txt else None))
                     if acc_sym:
                         explicit_accs[b_key] = acc_sym
@@ -337,12 +361,31 @@ def extract_mxl_layout_and_metadata(mxl_paths: List[str]) -> Dict:
     }
 
 
+def _is_grace_or_cue(el: music21.base.Music21Object) -> bool:
+    """Return True if a music21 element is a grace note or cue-sized note."""
+    dur = getattr(el, "duration", None)
+    if dur is not None and (getattr(dur, "isGrace", False) or float(dur.quarterLength) <= 0.0):
+        return True
+    if getattr(el, "isCue", False):
+        return True
+    style = getattr(el, "style", None)
+    if style is not None and getattr(style, "noteSize", None) == "cue":
+        return True
+    return False
+
+
 def extract_measure_elements(m: music21.stream.Measure) -> List[music21.base.Music21Object]:
-    """Return flattened notes and rests from a Measure (handling Voices and PercussionChords if present)."""
+    """Return flattened notes and rests from a Measure (skipping grace/cue notes and handling Voices/PercussionChords)."""
     if m.voices:
-        v0 = list(m.voices[0].getElementsByClass(["Note", "Chord", "Rest", "Unpitched", "PercussionChord"]))
+        v0 = [
+            el for el in m.voices[0].getElementsByClass(["Note", "Chord", "Rest", "Unpitched", "PercussionChord"])
+            if not _is_grace_or_cue(el)
+        ]
         if len(m.voices) > 1:
-            v1_notes = [n for n in m.voices[1].getElementsByClass(["Note", "Chord", "Unpitched", "PercussionChord"]) if not n.isRest]
+            v1_notes = [
+                n for n in m.voices[1].getElementsByClass(["Note", "Chord", "Unpitched", "PercussionChord"])
+                if not n.isRest and not _is_grace_or_cue(n)
+            ]
             for n1 in v1_notes:
                 off1 = float(n1.offset)
                 for idx, el0 in enumerate(v0):
@@ -354,7 +397,11 @@ def extract_measure_elements(m: music21.stream.Measure) -> List[music21.base.Mus
                             v0[idx] = ch
                         break
         return [copy.deepcopy(el) for el in v0]
-    return [copy.deepcopy(el) for el in m.getElementsByClass(["Note", "Chord", "Rest", "Unpitched", "PercussionChord"])]
+    return [
+        copy.deepcopy(el)
+        for el in m.getElementsByClass(["Note", "Chord", "Rest", "Unpitched", "PercussionChord"])
+        if not _is_grace_or_cue(el)
+    ]
 
 
 def sanitize_measure_rhythm(
