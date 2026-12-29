@@ -300,25 +300,58 @@ def build_global_structure(pdf_name: str, classified_pages: List[Dict]) -> Dict:
             "roadmap": "Multi-meter through-composed (m. 1–346)",
         }
     else:
-        # Dynamically inspect cached Audiveris .mxl files if available to infer Concert Key, Time Sig, and Measure Count
+        # Dynamically inspect cached Audiveris .mxl files for PART pages only to infer
+        # Concert Key, starting Time Signature (majority vote on page 1s), and multi-page Measure Count.
+        from collections import Counter
         pdf_tag = re.sub(r"[^a-zA-Z0-9]+", "_", os.path.splitext(pdf_name)[0]).strip("_").lower()
         mxl_dir = os.path.join(PARTS_CACHE_ROOT, pdf_tag)
         detected_key = "C Major"
         detected_ts = "4/4"
         detected_total = 64
-        if os.path.isdir(mxl_dir):
-            mxl_files = sorted(glob.glob(os.path.join(mxl_dir, "page_*.mxl")))
-            counts = []
-            for mf in mxl_files[:6]:
-                meta = extract_mxl_layout_and_metadata([mf])
-                if meta.get("raw_measure_layout"):
-                    counts.append(len(meta["raw_measure_layout"]))
-                if meta.get("time_sig") and detected_ts == "4/4":
-                    detected_ts = meta["time_sig"]
-                if meta.get("written_fifths") is not None and detected_key == "C Major":
-                    detected_key = FIFTHS_TO_KEY_NAME.get(meta["written_fifths"], "C Major")
-            if counts:
-                detected_total = max(counts)
+
+        part_pages = [p for p in classified_pages if p.get("page_type") == "part" and not p.get("is_duplicate")]
+        if os.path.isdir(mxl_dir) and part_pages:
+            ts_votes: Counter = Counter()
+            key_votes: Counter = Counter()
+            part_totals: Dict[str, int] = {}
+
+            for p in part_pages:
+                pnum = p["page_number"]
+                abbr = p["abbr"]
+                mxl_p = os.path.join(mxl_dir, f"page_{pnum:02d}.mxl")
+                if not os.path.exists(mxl_p):
+                    mvts = sorted(glob.glob(os.path.join(mxl_dir, f"page_{pnum:02d}.mvt*.mxl")))
+                    mxl_list = mvts
+                else:
+                    mxl_list = [mxl_p]
+                if not mxl_list:
+                    continue
+
+                meta = extract_mxl_layout_and_metadata(mxl_list)
+                n_bars = len(meta.get("raw_measure_layout") or [])
+                if n_bars > 0:
+                    part_totals[abbr] = part_totals.get(abbr, 0) + n_bars
+
+                # Only vote on starting time sig / concert key from page 1 of each part
+                if p.get("part_page_num", 1) == 1:
+                    if meta.get("time_sig"):
+                        ts_votes[meta["time_sig"]] += 1
+                    wf = meta.get("written_fifths")
+                    if wf is not None:
+                        tc = int(p.get("transpose_chromatic", 0))
+                        f_off = 2 if tc in (-2, -14) else (3 if tc in (-9, -21, 3) else (1 if tc == -7 else 0))
+                        cf = max(-7, min(7, int(wf) - f_off))
+                        key_votes[cf] += 1
+
+            if ts_votes:
+                detected_ts = ts_votes.most_common(1)[0][0]
+            if key_votes:
+                best_cf = key_votes.most_common(1)[0][0]
+                detected_key = FIFTHS_TO_KEY_NAME.get(best_cf, "C Major")
+            if part_totals:
+                sorted_totals = sorted(part_totals.values())
+                # Use the 75th-percentile / upper-median multi-page total so single-page outliers don't truncate
+                detected_total = sorted_totals[int(len(sorted_totals) * 0.7)]
 
         return {
             "title": os.path.splitext(pdf_name)[0],
@@ -613,6 +646,8 @@ def generate_page_issues(
         )
         if aud_res and aud_res.get("extracted_measures"):
             page_info["extracted_measures"] = aud_res["extracted_measures"]
+            if aud_res.get("measure_time_sigs"):
+                page_info["measure_time_sigs"] = aud_res["measure_time_sigs"]
             measure_layout = aud_res.get("measure_layout")
             if aud_res.get("written_fifths") is not None:
                 page_info["written_fifths"] = aud_res["written_fifths"]

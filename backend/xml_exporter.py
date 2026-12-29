@@ -96,20 +96,33 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
     divisions = 4  # 4 divisions per quarter note
     measure_divisions = int(beats_num * (4 / beat_type) * divisions)
 
-    # Collect unique split staves across all non-duplicate part pages in standard score order
+    # Collect unique split staves across all non-duplicate part pages in standard score order.
+    # Concatenate multi-page parts sequentially (p.1 -> m.1..N, p.2 -> m.N+1..M) instead of overwriting m.1!
     staves: List[Dict] = []
     seen_stave_ids = set()
     part_measures_by_abbr: Dict[str, Dict[int, List[Dict]]] = {}
+    part_ts_by_abbr: Dict[str, Dict[int, str]] = {}
+    page_measure_offset: Dict[int, int] = {}
 
     for p in session.get("pages", []):
         if p.get("page_type") != "part" or p.get("is_duplicate"):
             continue
         abbr = p["abbr"]
+        pnum = int(p.get("page_number", 0))
         if p.get("extracted_measures"):
             if abbr not in part_measures_by_abbr:
                 part_measures_by_abbr[abbr] = {}
-            for k_m, v_beats in p["extracted_measures"].items():
-                part_measures_by_abbr[abbr][int(k_m)] = v_beats
+                part_ts_by_abbr[abbr] = {}
+            offset = len(part_measures_by_abbr[abbr])
+            page_measure_offset[pnum] = offset
+            page_ts_map = p.get("measure_time_sigs") or {}
+            for k_m in sorted(int(k) for k in p["extracted_measures"].keys()):
+                v_beats = p["extracted_measures"].get(k_m) or p["extracted_measures"].get(str(k_m))
+                global_m = offset + k_m
+                part_measures_by_abbr[abbr][global_m] = v_beats
+                ts_here = page_ts_map.get(k_m) or page_ts_map.get(str(k_m))
+                if ts_here:
+                    part_ts_by_abbr[abbr][global_m] = ts_here
 
         for st in p.get("split_staves", []):
             sid = st["stave_id"]
@@ -121,12 +134,17 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
                     "unpitched": p.get("family") == "Percussion" and ("Drums" in abbr or "Perc." in abbr),
                 })
 
+    if part_measures_by_abbr:
+        max_concat = max(len(m_dict) for m_dict in part_measures_by_abbr.values())
+        total_measures = max(total_measures, max_concat)
+
     staves.sort(key=lambda s: (s.get("score_order", 500), s["name"]))
 
-    # Index issues by (source_abbr, measure) so user fixes & tweaks are written into the XML measures
-    issue_overrides: Dict[ tuple, Dict ] = {}
+    # Index issues by (source_abbr, global_measure) so user fixes & tweaks are written into the XML measures
+    issue_overrides: Dict[tuple, Dict] = {}
     for iss in session.get("issues", []):
-        issue_overrides[(iss["abbr"], int(iss["measure"]))] = iss
+        p_off = page_measure_offset.get(int(iss.get("page_number", 0)), 0)
+        issue_overrides[(iss["abbr"], p_off + int(iss["measure"]))] = iss
 
     root = ET.Element("score-partwise", version="4.0")
 
@@ -159,8 +177,25 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
         fifth_offset = 2 if trans_c in (-2, -14) else (3 if trans_c in (-9, -21, 3) else (1 if trans_c == -7 else 0))
         written_fifths = max(-7, min(7, concert_fifths + fifth_offset))
 
+        cur_beats_num = beats_num
+        cur_beat_type = beat_type
+        cur_measure_divs = measure_divisions
+        part_ts_map = part_ts_by_abbr.get(st["source_abbr"], {})
+
         for m_num in range(1, total_measures + 1):
             m_el = ET.SubElement(part_el, "measure", number=str(m_num))
+
+            # Track per-measure time signature changes if present on this part
+            ts_here = part_ts_map.get(m_num)
+            ts_changed = False
+            if ts_here:
+                ts_m2 = re.search(r"(\d+)\s*/\s*(\d+)", ts_here)
+                if ts_m2:
+                    nb, nbt = int(ts_m2.group(1)), int(ts_m2.group(2))
+                    if nb > 0 and nbt > 0 and (nb != cur_beats_num or nbt != cur_beat_type):
+                        cur_beats_num, cur_beat_type = nb, nbt
+                        cur_measure_divs = max(1, int(round(cur_beats_num * (4.0 / cur_beat_type) * divisions)))
+                        ts_changed = True
 
             if m_num == 1:
                 attrs = ET.SubElement(m_el, "attributes")
@@ -170,8 +205,8 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
                 ET.SubElement(key_el, "fifths").text = str(written_fifths)
 
                 time_el = ET.SubElement(attrs, "time")
-                ET.SubElement(time_el, "beats").text = str(beats_num)
-                ET.SubElement(time_el, "beat-type").text = str(beat_type)
+                ET.SubElement(time_el, "beats").text = str(cur_beats_num)
+                ET.SubElement(time_el, "beat-type").text = str(cur_beat_type)
 
                 clef_el = ET.SubElement(attrs, "clef")
                 clef_name = st.get("clef", "Treble")
@@ -200,6 +235,11 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
                     bpm_m = re.search(r"=\s*(\d{2,3})", tempo_str)
                     if bpm_m:
                         ET.SubElement(dir_el, "sound", tempo=bpm_m.group(1))
+            elif ts_changed:
+                attrs = ET.SubElement(m_el, "attributes")
+                time_el = ET.SubElement(attrs, "time")
+                ET.SubElement(time_el, "beats").text = str(cur_beats_num)
+                ET.SubElement(time_el, "beat-type").text = str(cur_beat_type)
 
             # Add rehearsal mark on top stave
             if st_idx == 0 and m_num in rehearsal_map:
@@ -225,7 +265,7 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
                 if is_single_whole_rest:
                     note_el = ET.SubElement(m_el, "note")
                     ET.SubElement(note_el, "rest", measure="yes")
-                    ET.SubElement(note_el, "duration").text = str(measure_divisions)
+                    ET.SubElement(note_el, "duration").text = str(cur_measure_divs)
                 else:
                     for b_item in active_beats:
                         raw_p = str(b_item.get("pitch", "Rest"))
@@ -262,8 +302,8 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
                         used_divs += d_val
 
                     # Pad remaining divisions in measure if needed
-                    if used_divs < measure_divisions:
-                        rem = measure_divisions - used_divs
+                    if used_divs < cur_measure_divs:
+                        rem = cur_measure_divs - used_divs
                         note_el = ET.SubElement(m_el, "note")
                         ET.SubElement(note_el, "rest")
                         ET.SubElement(note_el, "duration").text = str(rem)
@@ -271,7 +311,7 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
             else:
                 note_el = ET.SubElement(m_el, "note")
                 ET.SubElement(note_el, "rest", measure="yes")
-                ET.SubElement(note_el, "duration").text = str(measure_divisions)
+                ET.SubElement(note_el, "duration").text = str(cur_measure_divs)
 
     raw_xml = ET.tostring(root, encoding="utf-8")
     pretty_xml = minidom.parseString(raw_xml).toprettyxml(indent="  ", encoding="utf-8").decode("utf-8")

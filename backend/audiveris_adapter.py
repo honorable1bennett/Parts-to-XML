@@ -240,6 +240,7 @@ def extract_mxl_layout_and_metadata(mxl_paths: List[str]) -> Dict:
             continue
 
         divisions = 4.0
+        cur_ts = time_sig
         for m_Idx, m_el in enumerate(root.findall(".//part/measure")):
             # Check attributes
             attr = m_el.find("attributes")
@@ -257,11 +258,12 @@ def extract_mxl_layout_and_metadata(mxl_paths: List[str]) -> Dict:
                             written_fifths = int(f_txt)
                         except ValueError:
                             pass
-                if time_sig is None:
-                    b_txt = attr.findtext("time/beats")
-                    bt_txt = attr.findtext("time/beat-type")
-                    if b_txt and bt_txt:
-                        time_sig = f"{b_txt}/{bt_txt}"
+                b_txt = attr.findtext("time/beats")
+                bt_txt = attr.findtext("time/beat-type")
+                if b_txt and bt_txt:
+                    cur_ts = f"{b_txt}/{bt_txt}"
+                    if time_sig is None:
+                        time_sig = cur_ts
 
             pr = m_el.find("print")
             is_new_sys = (pr is not None and (pr.attrib.get("new-system") == "yes" or m_Idx == 0))
@@ -323,6 +325,7 @@ def extract_mxl_layout_and_metadata(mxl_paths: List[str]) -> Dict:
                 "width": w_val,
                 "beat_x_fracs": beat_x_fracs,
                 "explicit_accidentals": explicit_accs,
+                "time_sig": cur_ts,
             })
 
     if cur_sys:
@@ -347,6 +350,7 @@ def extract_mxl_layout_and_metadata(mxl_paths: List[str]) -> Dict:
                     "x1_frac": round(x1_f, 4),
                     "beat_x_fracs": m["beat_x_fracs"],
                     "explicit_accidentals": m["explicit_accidentals"],
+                    "time_sig": m.get("time_sig"),
                 }
                 raw_measure_layout.append(last_box)
             else:
@@ -757,33 +761,66 @@ def load_and_reconcile_audiveris_part(
     raw_measures: List[List[music21.base.Music21Object]] = []
     rhythm_repairs: List[Dict] = []
 
+    def _ts_to_ql(ts_val: Optional[str], fallback_ql: float) -> float:
+        if not ts_val:
+            return fallback_ql
+        mm = re.search(r"(\d+)\s*/\s*(\d+)", ts_val)
+        if not mm:
+            return fallback_ql
+        b_n, b_t = int(mm.group(1)), int(mm.group(2))
+        if b_n > 0 and b_t > 0:
+            return round(b_n * (4.0 / b_t), 2)
+        return fallback_ql
+
+    active_ts = layout_meta.get("time_sig")
+    raw_measure_ts: List[Optional[str]] = []
     for idx, m in enumerate(m_objs):
+        l_box = raw_layout[idx] if idx < len(raw_layout) else None
+        if l_box and l_box.get("time_sig"):
+            active_ts = l_box["time_sig"]
+        raw_measure_ts.append(active_ts)
+        m_ql = _ts_to_ql(active_ts, target_ql)
         elems = extract_measure_elements(m)
-        cleaned, fix_desc = sanitize_measure_rhythm(elems, target_ql=target_ql)
+        cleaned, fix_desc = sanitize_measure_rhythm(elems, target_ql=m_ql)
         raw_measures.append(cleaned)
         if fix_desc:
-            l_box = raw_layout[idx] if idx < len(raw_layout) else None
             rhythm_repairs.append({
                 "measure": idx + 1,
                 "fix_desc": fix_desc,
-                "beats": m21_elems_to_beat_dicts(cleaned, target_ql=target_ql, layout_box=l_box),
+                "beats": m21_elems_to_beat_dicts(cleaned, target_ql=m_ql, layout_box=l_box),
             })
+
+    # Only stretch/trim single-page parts to `expected_total_measures` when raw_count is close;
+    # on multi-page parts (e.g., 55 bars on p.1 of a 112-bar piece), keep the page's natural measure count
+    # so xml_exporter can concatenate pages 1, 2, 3 sequentially without padding or overwriting!
+    page_target_total = expected_total_measures
+    if page_info.get("part_page_num", 1) > 1 or (expected_total_measures > 0 and raw_count < expected_total_measures * 0.72):
+        page_target_total = raw_count
 
     aligned_measures, aligned_layout, structural_repairs = reconcile_part_measure_count(
         raw_measures,
         raw_layout,
-        expected_total=expected_total_measures,
+        expected_total=page_target_total,
         target_ql=target_ql,
         abbr=abbr,
     )
 
     extracted_measures: Dict[int, List[Dict]] = {}
     measure_layout_map: Dict[int, Dict] = {}
+    measure_time_sigs: Dict[int, str] = {}
     divisi_measures: List[int] = []
 
+    cur_ts_out = layout_meta.get("time_sig")
     for m_idx, elems in enumerate(aligned_measures, start=1):
         l_box = aligned_layout[m_idx - 1] if (m_idx - 1) < len(aligned_layout) else None
-        b_dicts = m21_elems_to_beat_dicts(elems, target_ql=target_ql, layout_box=l_box)
+        if l_box and l_box.get("time_sig"):
+            cur_ts_out = l_box["time_sig"]
+        elif (m_idx - 1) < len(raw_measure_ts) and raw_measure_ts[m_idx - 1]:
+            cur_ts_out = raw_measure_ts[m_idx - 1]
+        if cur_ts_out:
+            measure_time_sigs[m_idx] = cur_ts_out
+        m_ql = _ts_to_ql(cur_ts_out, target_ql)
+        b_dicts = m21_elems_to_beat_dicts(elems, target_ql=m_ql, layout_box=l_box)
         extracted_measures[m_idx] = b_dicts
         if l_box:
             measure_layout_map[m_idx] = l_box
@@ -795,6 +832,7 @@ def load_and_reconcile_audiveris_part(
         "aligned_measure_count": len(aligned_measures),
         "written_fifths": layout_meta.get("written_fifths"),
         "time_sig": layout_meta.get("time_sig"),
+        "measure_time_sigs": measure_time_sigs,
         "extracted_measures": extracted_measures,
         "measure_layout": measure_layout_map,
         "structural_repairs": structural_repairs,
