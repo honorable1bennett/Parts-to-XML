@@ -1011,7 +1011,7 @@ def generate_page_issues(
                 key=lambda m_i: sum(1 for b in ext_m[m_i] if "/" in str(b.get("pitch", ""))),
             )
             dyad_count = sum(1 for b in ext_m[best_m] if "/" in str(b.get("pitch", "")))
-            if page_info["is_combined"] or dyad_count >= 2 or len(cand_div_measures) >= 2:
+            if page_info["is_combined"] or dyad_count >= 2:
                 div_m = best_m
                 should_emit_div = True
         elif page_info["is_combined"] and 9 in ext_m and any(b.get("pitch") != "Rest" for b in ext_m[9]):

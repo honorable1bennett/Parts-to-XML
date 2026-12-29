@@ -423,7 +423,10 @@ def sanitize_measure_rhythm(
     fix_desc = None
 
     if excess > 0:
-        for idx, e in enumerate(elems):
+        # Never delete a real leading rest at idx == 0 (that shifts every note left onto the rest's X position!).
+        # Instead, search backwards from the end for a trailing/interior phantom rest.
+        for idx in range(len(elems) - 1, 0, -1):
+            e = elems[idx]
             if e.isRest and abs(float(e.quarterLength) - excess) <= 0.05:
                 elems.pop(idx)
                 fix_desc = f"Removed phantom {excess}b rest (measure normalized {total}b → {target_ql}b)"
@@ -433,9 +436,7 @@ def sanitize_measure_rhythm(
         while sum(float(x.quarterLength) for x in elems) > target_ql + 0.01 and len(elems) > 1:
             cur_tot = sum(float(x.quarterLength) for x in elems)
             diff = round(cur_tot - target_ql, 3)
-            if elems[0].isRest and float(elems[0].quarterLength) <= diff + 0.01:
-                elems.pop(0)
-            elif elems[-1].isRest and float(elems[-1].quarterLength) <= diff + 0.01:
+            if elems[-1].isRest and float(elems[-1].quarterLength) <= diff + 0.01:
                 elems.pop(-1)
             else:
                 last_ql = float(elems[-1].quarterLength)
