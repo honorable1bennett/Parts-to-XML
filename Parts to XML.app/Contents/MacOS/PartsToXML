@@ -2,21 +2,49 @@
 # Native macOS App Bundle Launcher for Parts to XML
 APP_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$APP_ROOT"
+mkdir -p "$APP_ROOT/.cache"
 
 PORT=8765
-# Check if server is already listening on 8765
-if ! lsof -i :$PORT >/dev/null 2>&1; then
+SERVER_PID=""
+
+open_browser() {
+    local url="http://127.0.0.1:$PORT"
+    if [ -d "/Applications/Google Chrome.app" ]; then
+        open -n -a "Google Chrome" --args --app="$url"
+    elif [ -d "/Applications/Brave Browser.app" ]; then
+        open -n -a "Brave Browser" --args --app="$url"
+    elif [ -d "/Applications/Microsoft Edge.app" ]; then
+        open -n -a "Microsoft Edge" --args --app="$url"
+    else
+        open "$url"
+    fi
+}
+
+# Check if a server is already actively listening on PORT
+if ! lsof -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
     "$APP_ROOT/.venv/bin/uvicorn" backend.server:app --host 127.0.0.1 --port $PORT > "$APP_ROOT/.cache/server.log" 2>&1 &
-    sleep 1.2
+    SERVER_PID=$!
+
+    # Wait up to 10 seconds for the server to accept connections
+    for _ in {1..50}; do
+        if lsof -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
+            break
+        fi
+        if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+            break
+        fi
+        sleep 0.2
+    done
 fi
 
-# Open in Chrome/Edge --app mode (native desktop window without browser URL bar) if available, else default browser
-if [ -d "/Applications/Google Chrome.app" ]; then
-    open -n -a "Google Chrome" --args --app="http://127.0.0.1:$PORT"
-elif [ -d "/Applications/Brave Browser.app" ]; then
-    open -n -a "Brave Browser" --args --app="http://127.0.0.1:$PORT"
-elif [ -d "/Applications/Microsoft Edge.app" ]; then
-    open -n -a "Microsoft Edge" --args --app="http://127.0.0.1:$PORT"
-else
-    open "http://127.0.0.1:$PORT"
+open_browser
+
+# If this app instance started the server, stay alive so macOS LaunchServices
+# does not send SIGTERM to uvicorn when the launcher exits.
+if [ -n "$SERVER_PID" ]; then
+    cleanup() {
+        kill "$SERVER_PID" 2>/dev/null
+    }
+    trap cleanup INT TERM EXIT
+    wait "$SERVER_PID"
 fi

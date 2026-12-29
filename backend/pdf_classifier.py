@@ -240,6 +240,33 @@ def is_instrument_label(text: str) -> bool:
     return False
 
 
+def has_full_score_system_line(page: pymupdf.Page) -> bool:
+    """
+    Detect a Full Conductor's Score page geometrically by checking for a tall
+    continuous vertical system barline in the left margin (x=5%..26%) spanning
+    >=40% of the page height. Individual instrument part pages (including 2-staff
+    piano/percussion parts) never have a single vertical barline that tall.
+    """
+    pix = page.get_pixmap(dpi=100)
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if pix.n >= 3 else img
+    h, w = gray.shape
+    _, bw = cv2.threshold(gray, 220, 255, cv2.THRESH_BINARY_INV)
+    band = bw[int(h * 0.04) : int(h * 0.96), int(w * 0.05) : int(w * 0.26)]
+    if band.size == 0:
+        return False
+    # Strip horizontal staff lines, keep vertical strokes, then bridge tiny scan/tilt gaps
+    vert_only = cv2.morphologyEx(band, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 7)))
+    closed = cv2.morphologyEx(vert_only, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 24)))
+    num_l, _, stats, _ = cv2.connectedComponentsWithStats(closed)
+    for i in range(1, num_l):
+        bh = stats[i, cv2.CC_STAT_HEIGHT]
+        bw_i = stats[i, cv2.CC_STAT_WIDTH]
+        if bh >= int(h * 0.40) and bw_i <= int(w * 0.10):
+            return True
+    return False
+
+
 def classify_pdf_page(
     doc: pymupdf.Document,
     page_index: int,
@@ -262,7 +289,7 @@ def classify_pdf_page(
 
     # Also check left margin (y=0.15..0.85, x=0..0.20) to detect Full Score pages with vertical instrument list
     left_clip = pymupdf.Rect(0, rect.height * 0.15, rect.width * 0.20, rect.height * 0.85)
-    left_margin_items = vision_ocr_clip(page, left_clip, dpi=150)
+    left_margin_items = vision_ocr_clip(page, left_clip, dpi=200)
 
     left_inst_matches = [it["text"] for it in left_margin_items if is_instrument_label(it["text"])]
     top_left_items = [it for it in top_items if it["x"] < 0.28 and it["w"] < 0.42]
@@ -277,7 +304,7 @@ def classify_pdf_page(
                 duplicate_of_page = prev_pnum
                 break
 
-    # Check if this page is a Full Score page (4+ distinct instrument IDs across >=2 families down the left margin)
+    # Check if this page is a Full Score page via left-margin instrument list OR tall system barline geometry
     distinct_left_insts = list(dict.fromkeys(left_inst_matches))
     matched_left_ids = set()
     matched_left_families = set()
@@ -287,19 +314,22 @@ def classify_pdf_page(
             matched_left_ids.add(p_lbl["abbr"].split()[0])
             matched_left_families.add(p_lbl["family"])
 
-    if len(matched_left_ids) >= 3 and len(matched_left_families) >= 2:
+    is_full_score = (len(matched_left_ids) >= 3 and len(matched_left_families) >= 2) or has_full_score_system_line(page)
+
+    if is_full_score:
         title_candidates = [
             it["text"] for it in top_center_items
             if len(it["text"]) >= 4 and not re.search(r"commissioned|arranged|copyright|by\s", it["text"], re.I)
         ]
         if seen_hashes is not None:
             seen_hashes.append((page_index + 1, dhash, "Score"))
+        header_summary = f"Score ({', '.join(distinct_left_insts[:4])}...)" if distinct_left_insts else "Full Conductor's Score"
         return {
             "page_number": page_index + 1,
             "page_type": "score",
             "part_name": f"Full Score (p. {page_index + 1})",
             "abbr": f"Score p.{page_index + 1}",
-            "detected_header": f"Score ({', '.join(distinct_left_insts[:4])}...)",
+            "detected_header": header_summary,
             "family": "Score",
             "key_label": "Concert",
             "clef": "Multi",

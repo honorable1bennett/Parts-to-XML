@@ -289,17 +289,34 @@ def extract_visual_bar_notes(
 
     no_staff = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3)))
 
-    # 3. If no stems found, check for a whole-note / dotted-half hollow oval inside the staff
+    # 3. If no stems found, check for a genuine HOLLOW whole-note oval inside the staff
+    # (Explicitly reject solid rectangular whole rests / half rests, which have filled centers!)
     if len(stems) == 0:
         nh_blobs = cv2.morphologyEx(no_staff, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 4)))
         n_l, _, stats, cents = cv2.connectedComponentsWithStats(nh_blobs)
         for i in range(1, n_l):
-            w_i, h_i, area = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT], stats[i, cv2.CC_STAT_AREA]
-            if 5 <= w_i <= h_staff * 0.55 and 4 <= h_i <= h_staff * 0.45 and area >= 16:
-                abs_y = cy0 + cents[i][1]
-                step_idx = max(-6, min(16, int(round((y1 - abs_y) / delta_step))))
-                p = step_index_to_pitch(step_idx, clef, written_fifths)
-                return {"is_multirest": False, "pitches": [p]}
+            x_i = stats[i, cv2.CC_STAT_LEFT]
+            y_i = stats[i, cv2.CC_STAT_TOP]
+            w_i = stats[i, cv2.CC_STAT_WIDTH]
+            h_i = stats[i, cv2.CC_STAT_HEIGHT]
+            area = stats[i, cv2.CC_STAT_AREA]
+            if not (max(7, int(h_staff * 0.22)) <= w_i <= h_staff * 0.55 and max(5, int(h_staff * 0.16)) <= h_i <= h_staff * 0.42 and area >= 18):
+                continue
+            # Reject solid filled rectangles (whole rests / half rests) by checking interior hollowness
+            bbox_area = max(1, w_i * h_i)
+            fill_ratio = area / float(bbox_area)
+            inner_x0 = x_i + max(1, int(w_i * 0.30))
+            inner_x1 = max(inner_x0 + 1, x_i + int(w_i * 0.70))
+            inner_y0 = y_i + max(1, int(h_i * 0.30))
+            inner_y1 = max(inner_y0 + 1, y_i + int(h_i * 0.70))
+            center_patch = bw[inner_y0:inner_y1, inner_x0:inner_x1]
+            center_ink = float(np.mean(center_patch > 0)) if center_patch.size > 0 else 1.0
+            if fill_ratio > 0.75 or center_ink > 0.55:
+                continue
+            abs_y = cy0 + cents[i][1]
+            step_idx = max(-6, min(16, int(round((y1 - abs_y) / delta_step))))
+            p = step_index_to_pitch(step_idx, clef, written_fifths)
+            return {"is_multirest": False, "pitches": [p]}
         return {"is_multirest": True, "pitches": []}
 
     # 4. Extract notehead pitch (and optional divisi/chord second pitch) for each stem
@@ -471,19 +488,21 @@ def save_measure_crop(
         bar_w = rel_x1 - rel_x0
         hx = rel_x0 + int(round(float(highlight_x_frac) * bar_w))
 
-        # Snap hx within ±12px to the densest non-staff notehead/stem ink inside the staff
+        # Snap hx to the densest non-staff notehead/stem ink inside the staff
         if not highlight_is_wide:
             s_top = max(0, rel_y0 - int(h_staff * 0.30))
             s_bot = min(ch, rel_y1 + int(h_staff * 0.30))
-            s_left = max(rel_x0 + 4, hx - 12)
-            s_right = min(rel_x1 - 4, hx + 13)
-            if s_right > s_left and s_bot > s_top:
-                patch_gray = cv2.cvtColor(crop[s_top:s_bot, s_left:s_right], cv2.COLOR_RGB2GRAY)
-                _, patch_bw = cv2.threshold(patch_gray, 190, 255, cv2.THRESH_BINARY_INV)
-                no_st = cv2.morphologyEx(patch_bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3)))
-                col_ink = np.sum(no_st > 0, axis=0)
-                if np.max(col_ink) >= 4:
-                    hx = s_left + int(np.argmax(col_ink))
+            for snap_radius in (14, 30):
+                s_left = max(rel_x0 + 4, hx - snap_radius)
+                s_right = min(rel_x1 - 4, hx + snap_radius + 1)
+                if s_right > s_left and s_bot > s_top:
+                    patch_gray = cv2.cvtColor(crop[s_top:s_bot, s_left:s_right], cv2.COLOR_RGB2GRAY)
+                    _, patch_bw = cv2.threshold(patch_gray, 190, 255, cv2.THRESH_BINARY_INV)
+                    no_st = cv2.morphologyEx(patch_bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3)))
+                    col_ink = np.sum(no_st > 0, axis=0)
+                    if np.max(col_ink) >= 4:
+                        hx = s_left + int(np.argmax(col_ink))
+                        break
 
         rx = max(20, int(bar_w * 0.24)) if highlight_is_wide else max(13, int(h_staff * 0.38))
         bx0 = max(rel_x0 + 2, hx - rx)
