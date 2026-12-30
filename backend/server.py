@@ -21,6 +21,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, Response
 from pydantic import BaseModel
 
 from .pdf_classifier import classify_pdf_page
+from .instruments import parse_part_header
 from .omr_engine import CACHE_DIR
 from .reconciler import (
     build_global_structure,
@@ -86,6 +87,34 @@ class UpdatePageRosterRequest(BaseModel):
     part_name: Optional[str] = None
     abbr: Optional[str] = None
     key_label: Optional[str] = None
+
+
+class UpdateMeterMapRequest(BaseModel):
+    meter_map_text: str
+
+
+def _parse_meter_map_text(text: str) -> Dict[int, str]:
+    """
+    Parse human-readable global meter map entries such as:
+      "1-41: 4/4, 42: 5/8, 43-44: 3/4, 45: 2/4, 46: 3/8, 47: 2/4, 48-54: 4/4"
+    or:
+      "mm1-41 4/4, 42 5/8, 43-44 3/4"
+    Returns a sorted dict mapping measure_number -> "beats/beat-type".
+    """
+    result: Dict[int, str] = {}
+    if not text or not text.strip():
+        return result
+    # Match optional 'mm'/'m.', start measure, optional '-end', separator, and 'N/D' time sig
+    pattern = re.compile(
+        r"(?:mm?\.?\s*)?(\d+)(?:\s*[-–]\s*\d+)?\s*[:=\s]+\s*(\d+\s*/\s*\d+)",
+        re.IGNORECASE,
+    )
+    for m in pattern.finditer(text):
+        start_m = int(m.group(1))
+        ts = re.sub(r"\s+", "", m.group(2))
+        if start_m >= 1:
+            result[start_m] = ts
+    return dict(sorted(result.items()))
 
 
 @app.get("/api/files")
@@ -442,13 +471,48 @@ def update_roster_page(req: UpdatePageRosterRequest):
             if req.is_duplicate is not None:
                 p["is_duplicate"] = req.is_duplicate
             if req.part_name is not None:
-                p["part_name"] = req.part_name
+                parsed = parse_part_header([req.part_name])
+                if parsed["abbr"] != "Unk.":
+                    p.update({
+                        "part_name": parsed["part_name"],
+                        "abbr": parsed["abbr"],
+                        "detected_header": parsed["detected_header"],
+                        "family": parsed["family"],
+                        "key_label": parsed["key_label"],
+                        "clef": parsed["clef"],
+                        "transpose_chromatic": parsed["transpose_chromatic"],
+                        "transpose_diatonic": parsed["transpose_diatonic"],
+                        "score_order": parsed["score_order"],
+                        "is_combined": parsed["is_combined"],
+                        "split_staves": parsed["split_staves"],
+                        "needs_part_verification": False,
+                    })
+                else:
+                    p["part_name"] = req.part_name
+                    p["needs_part_verification"] = False
             if req.abbr is not None:
                 p["abbr"] = req.abbr
             if req.key_label is not None:
                 p["key_label"] = req.key_label
             return {"page": p}
     raise HTTPException(404, "Page not found")
+
+
+@app.post("/api/meter-map")
+def update_meter_map(req: UpdateMeterMapRequest):
+    """Save a user-verified global meter map for the current session."""
+    parsed = _parse_meter_map_text(req.meter_map_text)
+    if "structure" not in CURRENT_SESSION or not isinstance(CURRENT_SESSION["structure"], dict):
+        CURRENT_SESSION["structure"] = {}
+    CURRENT_SESSION["structure"]["meter_map"] = parsed
+    CURRENT_SESSION["structure"]["meter_map_text"] = req.meter_map_text.strip()
+    if 1 in parsed:
+        CURRENT_SESSION["structure"]["time_signature"] = parsed[1]
+    return {
+        "meter_map": parsed,
+        "count": len(parsed),
+        "structure": CURRENT_SESSION["structure"],
+    }
 
 
 @app.get("/api/export")

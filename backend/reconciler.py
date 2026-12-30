@@ -666,6 +666,40 @@ def generate_page_issues(
     ext_m = page_info.get("extracted_measures", {})
     issues: List[Dict] = []
 
+    # 0. Ask user to verify unrecognized new-part pages instead of assuming the previous instrument
+    if page_info.get("needs_part_verification"):
+        h_img, w_img = rgb.shape[:2]
+        hdr_crop = rgb[: max(80, int(h_img * 0.16)), : max(180, int(w_img * 0.45))]
+        hdr_fname = f"{pdf_tag}_p{pnum}_hdr_verify.png"
+        import cv2
+        cv2.imwrite(os.path.join(CACHE_DIR, hdr_fname), cv2.cvtColor(hdr_crop, cv2.COLOR_RGB2BGR))
+        issues.append({
+            "id": f"{pdf_tag}_p{pnum}_verify_part",
+            "page_number": pnum,
+            "abbr": abbr,
+            "part_name": part_name,
+            "measure": 1,
+            "beat": 1,
+            "loc_compact": f"p.{pnum} • Header",
+            "rehearsal_ref": "Part Header",
+            "category": "Verify Part Assignment",
+            "reason": f"Page {pnum} looks like a new part, but header '{page_info.get('detected_header')}' was not recognized. Assign the correct instrument in the Part Roster above rather than assuming it belongs to the previous part.",
+            "crop_url": f"/crops/{hdr_fname}",
+            "score_crop_url": None,
+            "suggested_fix": "Edit instrument name in Part Roster above",
+            "confidence": 45,
+            "status": "needs_review",
+            "resolution": None,
+            "actions": [
+                {"id": "keep_unidentified", "label": "Keep as Separate Part", "primary": False},
+            ],
+            "ensemble_group_id": None,
+            "concert_pitch": None,
+            "transpose_chromatic": trans_c,
+            "multirest_count": None,
+            "beats": [],
+        })
+
     # 1. Check for duplicate page first
     if page_info.get("is_duplicate"):
         dup_of = page_info.get("duplicate_of")

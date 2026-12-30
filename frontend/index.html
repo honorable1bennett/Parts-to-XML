@@ -987,6 +987,17 @@
           <div class="rehearsal-timeline" id="rehearsal-timeline">
             <!-- Populated dynamically with rehearsal marks [3], [11], [17]... -->
           </div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; padding-top:8px; border-top:1px solid var(--border);">
+            <strong style="font-size:12px; white-space:nowrap;">Global Meter Map:</strong>
+            <input
+              type="text"
+              id="meter-map-input"
+              placeholder="e.g. 1-41: 4/4, 42: 5/8, 43-44: 3/4, 45: 2/4, 46: 3/8, 47: 2/4, 48-54: 4/4"
+              style="flex:1; min-width:300px; padding:5px 9px; font-size:12px; border:1px solid var(--border-strong); border-radius:6px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;"
+            />
+            <button class="btn btn-sm btn-primary" onclick="saveMeterMap()">Apply Meter Map</button>
+            <span id="meter-map-status" style="font-size:11.5px; color:var(--text-secondary);"></span>
+          </div>
         </div>
 
         <!-- Detected Pages & Target Score Staves Table -->
@@ -1709,7 +1720,30 @@
       document.getElementById("zoom-modal").classList.remove("open");
     }
 
-    function exportMusicXML() {
+    async function saveMeterMap() {
+      const inp = document.getElementById("meter-map-input");
+      const statusEl = document.getElementById("meter-map-status");
+      const text = (inp.value || "").trim();
+      const res = await fetch("/api/meter-map", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ meter_map_text: text }),
+      });
+      const data = await res.json();
+      if (data.structure) {
+        state.structure = data.structure;
+        document.getElementById("struct-time-key").textContent = `${state.structure.time_signature || "4/4"} • ${state.structure.concert_key || "Concert"}`;
+      }
+      statusEl.textContent = data.count > 0
+        ? `✓ Applied ${data.count} meter section${data.count === 1 ? "" : "s"}`
+        : "Cleared (using auto-detected meter)";
+    }
+
+    async function exportMusicXML() {
+      const inp = document.getElementById("meter-map-input");
+      if (inp && inp.value.trim()) {
+        await saveMeterMap();
+      }
       window.location.href = "/api/export";
     }
 

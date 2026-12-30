@@ -369,29 +369,69 @@ def classify_pdf_page(
                     header_candidates.append(it["text"])
                     part_page_num = (prev_part_info["part_page_num"] + 1) if prev_part_info else 2
 
-    # Look for a small page number in top-left or top-right (e.g. "2" or "3" on Piano p.33-34)
-    if part_page_num == 1 and not header_candidates and prev_part_info and prev_part_info.get("page_type") == "part":
-        # Continuation page without repeated instrument name (or faint header)
-        header_candidates = [prev_part_info["detected_header"]]
-        part_page_num = prev_part_info.get("part_page_num", 1) + 1
+    # Detect whether this page has a new-part title block (tempo/composer/arranged)
+    # so we NEVER silently dump an unrecognized new part (like an OCR typo) into the previous instrument!
+    top_all_text = " ".join(it["text"] for it in top_items)
+    looks_like_new_part_page1 = bool(
+        re.search(r"arranged|adapted|commissioned|composer|=\s*\d{2,3}", top_all_text, re.I)
+    )
+    unrecognized_top_left = [
+        it["text"].strip() for it in top_left_items
+        if len(it["text"].strip()) >= 4 and not re.match(r"^\d+$", it["text"].strip())
+    ]
+
+    needs_part_verification = False
+    if part_page_num == 1 and not header_candidates:
+        if looks_like_new_part_page1 or not (prev_part_info and prev_part_info.get("page_type") == "part"):
+            # Do NOT assume it belongs to prev_part_info — flag it to ask the user!
+            needs_part_verification = True
+        else:
+            # Genuine continuation page (no title block, follows an active part page)
+            header_candidates = [prev_part_info["detected_header"]]
+            part_page_num = prev_part_info.get("part_page_num", 1) + 1
     elif part_page_num == 1 and header_candidates and prev_part_info:
         parsed_test = parse_part_header(header_candidates)
         if parsed_test["part_name"] == prev_part_info.get("part_name") and duplicate_of_page is None:
             part_page_num = prev_part_info.get("part_page_num", 1) + 1
 
-    parsed = parse_part_header(header_candidates) if header_candidates else {
-        "detected_header": prev_part_info["detected_header"] if prev_part_info else f"Page {page_index + 1}",
-        "part_name": prev_part_info["part_name"] if prev_part_info else f"Unidentified Part (p.{page_index + 1})",
-        "abbr": prev_part_info["abbr"] if prev_part_info else f"Unk. p.{page_index + 1}",
-        "family": prev_part_info["family"] if prev_part_info else "Other",
-        "key_label": prev_part_info["key_label"] if prev_part_info else "C",
-        "clef": prev_part_info["clef"] if prev_part_info else "Treble",
-        "transpose_chromatic": prev_part_info["transpose_chromatic"] if prev_part_info else 0,
-        "transpose_diatonic": prev_part_info["transpose_diatonic"] if prev_part_info else 0,
-        "score_order": prev_part_info["score_order"] if prev_part_info else 999,
-        "is_combined": prev_part_info["is_combined"] if prev_part_info else False,
-        "split_staves": prev_part_info["split_staves"] if prev_part_info else [],
-    }
+    if needs_part_verification:
+        raw_hdr = unrecognized_top_left[0] if unrecognized_top_left else f"Unrecognized Header (p.{page_index + 1})"
+        parsed = {
+            "detected_header": raw_hdr,
+            "part_name": f"Unidentified Part (p. {page_index + 1})",
+            "abbr": f"Unk. p.{page_index + 1}",
+            "family": "Other",
+            "key_label": "C",
+            "clef": "Treble",
+            "transpose_chromatic": 0,
+            "transpose_diatonic": 0,
+            "score_order": 999,
+            "is_combined": False,
+            "split_staves": [{
+                "stave_id": f"unk_p{page_index + 1}",
+                "name": f"Unidentified Part (p. {page_index + 1})",
+                "abbr": f"Unk. p.{page_index + 1}",
+                "clef": "Treble",
+                "transpose_chromatic": 0,
+                "transpose_diatonic": 0,
+                "key_label": "C",
+                "score_order": 999,
+            }],
+        }
+    else:
+        parsed = parse_part_header(header_candidates) if header_candidates else {
+            "detected_header": f"Page {page_index + 1}",
+            "part_name": f"Unidentified Part (p. {page_index + 1})",
+            "abbr": f"Unk. p.{page_index + 1}",
+            "family": "Other",
+            "key_label": "C",
+            "clef": "Treble",
+            "transpose_chromatic": 0,
+            "transpose_diatonic": 0,
+            "score_order": 999,
+            "is_combined": False,
+            "split_staves": [],
+        }
 
     if seen_hashes is not None:
         seen_hashes.append((page_index + 1, dhash, parsed["abbr"]))
@@ -425,7 +465,8 @@ def classify_pdf_page(
         "part_page_num": part_page_num,
         "is_duplicate": duplicate_of_page is not None,
         "duplicate_of": duplicate_of_page,
+        "needs_part_verification": needs_part_verification,
         "title_hint": title_hint,
         "tempo_hint": tempo_hint,
-        "ocr_confidence": 0.95 if header_candidates else 0.78,
+        "ocr_confidence": 0.45 if needs_part_verification else (0.95 if header_candidates else 0.78),
     }
