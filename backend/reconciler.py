@@ -643,9 +643,14 @@ def generate_page_issues(
             page_info,
             expected_total_measures=total_expected,
             target_ql=target_ql,
+            rgb_shape=rgb.shape[:2],
+            systems=systems,
         )
         if aud_res and aud_res.get("extracted_measures"):
             page_info["extracted_measures"] = aud_res["extracted_measures"]
+            page_info["has_global_measure_numbers"] = bool(aud_res.get("has_global_measure_numbers"))
+            if aud_res.get("detected_anchors"):
+                page_info["detected_anchors"] = aud_res["detected_anchors"]
             if aud_res.get("measure_time_sigs"):
                 page_info["measure_time_sigs"] = aud_res["measure_time_sigs"]
             measure_layout = aud_res.get("measure_layout")

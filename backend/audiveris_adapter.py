@@ -730,6 +730,8 @@ def load_and_reconcile_audiveris_part(
     page_info: Dict,
     expected_total_measures: int = 98,
     target_ql: float = 3.0,
+    rgb_shape: Optional[Tuple[int, int]] = None,
+    systems: Optional[List[Dict]] = None,
 ) -> Optional[Dict]:
     """
     Load (or run in headless background mode) the Audiveris .mxl(s) for `page_info`,
@@ -789,6 +791,59 @@ def load_and_reconcile_audiveris_part(
                 "fix_desc": fix_desc,
                 "beats": m21_elems_to_beat_dicts(cleaned, target_ql=m_ql, layout_box=l_box),
             })
+
+    # Try Rehearsal-Number & System-Start Measure Anchor Alignment first (v2.0)!
+    # When >= 2 monotonic printed measure anchors are found on the page, piecewise-align
+    # Audiveris's bars directly onto their TRUE global measure numbers so dropped/extra barlines
+    # or collapsed multi-measure rests never cause downstream drift across the ensemble.
+    has_global_measure_numbers = False
+    detected_anchors: List[Tuple[int, int]] = []
+    if rgb_shape is not None and systems:
+        try:
+            from .measure_anchors import (
+                detect_page_measure_anchors,
+                map_anchors_to_raw_indices,
+                align_measures_to_global_anchors,
+            )
+            visual_anchors = detect_page_measure_anchors(doc[pnum - 1], rgb_shape, systems)
+            anchor_pairs = map_anchors_to_raw_indices(visual_anchors, raw_layout, len(systems))
+            if len(anchor_pairs) >= 2:
+                raw_beats_list: List[List[Dict]] = []
+                for r_idx, r_elems in enumerate(raw_measures):
+                    l_box = raw_layout[r_idx] if r_idx < len(raw_layout) else None
+                    m_ql = _ts_to_ql(raw_measure_ts[r_idx] if r_idx < len(raw_measure_ts) else None, target_ql)
+                    raw_beats_list.append(m21_elems_to_beat_dicts(r_elems, target_ql=m_ql, layout_box=l_box))
+                g_beats, g_layout, g_ts = align_measures_to_global_anchors(
+                    raw_beats_list,
+                    raw_layout,
+                    raw_measure_ts,
+                    anchor_pairs,
+                    part_page_num=int(page_info.get("part_page_num", 1)),
+                    default_target_ql=target_ql,
+                )
+                if g_beats:
+                    extracted_measures = g_beats
+                    measure_layout_map = g_layout
+                    measure_time_sigs = g_ts
+                    divisi_measures = [m_k for m_k, b_list in extracted_measures.items() if any("/" in b["pitch"] for b in b_list)]
+                    has_global_measure_numbers = True
+                    detected_anchors = anchor_pairs
+                    return {
+                        "raw_measure_count": raw_count,
+                        "aligned_measure_count": len(extracted_measures),
+                        "written_fifths": layout_meta.get("written_fifths"),
+                        "time_sig": layout_meta.get("time_sig"),
+                        "measure_time_sigs": measure_time_sigs,
+                        "extracted_measures": extracted_measures,
+                        "measure_layout": measure_layout_map,
+                        "structural_repairs": [],
+                        "rhythm_repairs": rhythm_repairs,
+                        "divisi_measures": divisi_measures,
+                        "has_global_measure_numbers": True,
+                        "detected_anchors": detected_anchors,
+                    }
+        except Exception:
+            pass
 
     # Only stretch/trim single-page parts to `expected_total_measures` when raw_count is close;
     # on multi-page parts (e.g., 55 bars on p.1 of a 112-bar piece), keep the page's natural measure count

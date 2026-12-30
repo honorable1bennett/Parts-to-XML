@@ -130,12 +130,13 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
             if abbr not in part_measures_by_abbr:
                 part_measures_by_abbr[abbr] = {}
                 part_ts_by_abbr[abbr] = {}
-            offset = len(part_measures_by_abbr[abbr])
+            is_global_numbered = bool(p.get("has_global_measure_numbers"))
+            offset = 0 if is_global_numbered else (max(part_measures_by_abbr[abbr].keys(), default=0))
             page_measure_offset[pnum] = offset
             page_ts_map = p.get("measure_time_sigs") or {}
             for k_m in sorted(int(k) for k in p["extracted_measures"].keys()):
                 v_beats = p["extracted_measures"].get(k_m) or p["extracted_measures"].get(str(k_m))
-                global_m = offset + k_m
+                global_m = k_m if is_global_numbered else (offset + k_m)
                 part_measures_by_abbr[abbr][global_m] = v_beats
                 ts_here = page_ts_map.get(k_m) or page_ts_map.get(str(k_m))
                 if ts_here:
@@ -152,10 +153,10 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
                 })
 
     if part_measures_by_abbr:
-        sorted_lens = sorted(len(m_dict) for m_dict in part_measures_by_abbr.values() if m_dict)
-        if sorted_lens:
-            # Use 85th-percentile part length so a single runaway part can't double the score length
-            p85 = sorted_lens[min(len(sorted_lens) - 1, int(len(sorted_lens) * 0.85))]
+        sorted_maxes = sorted(max(m_dict.keys()) for m_dict in part_measures_by_abbr.values() if m_dict)
+        if sorted_maxes:
+            # Use 85th-percentile max measure number so a single runaway part can't double the score length
+            p85 = sorted_maxes[min(len(sorted_maxes) - 1, int(len(sorted_maxes) * 0.85))]
             total_measures = max(total_measures, p85)
 
     # Build ONE global ensemble-consensus meter map so stray single-part Audiveris misreads
