@@ -42,7 +42,8 @@ INSTRUMENT_CATALOG: List[Tuple[str, InstrumentSpec]] = [
     (r"\bbar(i(tone)?)?\s*sax(ophone)?|b\.?\s*sax\b", InstrumentSpec("bari_sax", "E♭ Baritone Saxophone", "E♭ B.Sax", "Woodwinds", 90, "Treble", -21, -12, "E♭")),
 
     # --- Brass ---
-    (r"\bt(rum)?p(e)?ts?|cornet\b", InstrumentSpec("bb_trumpet", "B♭ Trumpet", "B♭ Tpt.", "Brass", 100, "Treble", -2, -1, "B♭")),
+    (r"\bcornets?|cnts?\b", InstrumentSpec("bb_cornet", "B♭ Cornet", "B♭ Cnt.", "Brass", 98, "Treble", -2, -1, "B♭")),
+    (r"\bt(rum)?p(e)?ts?\b", InstrumentSpec("bb_trumpet", "B♭ Trumpet", "B♭ Tpt.", "Brass", 100, "Treble", -2, -1, "B♭")),
     (r"\bh(or)?ns?\b", InstrumentSpec("f_horn", "F Horn", "F Hn.", "Brass", 110, "Treble", -7, -4, "F")),
     (r"\bt(rom)?b(o)?n(es?)?\b", InstrumentSpec("trombone", "Trombone", "Tbn.", "Brass", 120, "Bass", 0, 0, "C")),
     (r"\bbaritone\s*(&|t\.?c\.?|treble)", InstrumentSpec("baritone_tc", "Baritone T.C.", "Bar. T.C.", "Brass", 132, "Treble", -14, -8, "B♭")),
@@ -86,6 +87,7 @@ def clean_ocr_header_text(raw: str) -> str:
     s = re.sub(r"\bB[,.\u044c\u0431o]\s*(Clar|Trump|Tenor|Sop|Cornet|Bass)", r"Bb \1", s, flags=re.IGNORECASE)
     s = re.sub(r"\bE[.,\u044c\u0431]\s*(Alto|Bari|Clar)", r"Eb \1", s, flags=re.IGNORECASE)
     s = re.sub(r"\b[I1l]st\b", "1st", s)
+    s = re.sub(r"\bHor\s+in\s+F\b", "Horn in F", s, flags=re.IGNORECASE)
     s = re.sub(r"[:;]+", " ", s)
     s = re.sub(r"\s+", " ", s)
     return s.strip()

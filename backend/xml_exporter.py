@@ -98,17 +98,34 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
 
     # Collect unique split staves across all non-duplicate part pages in standard score order.
     # Concatenate multi-page parts sequentially (p.1 -> m.1..N, p.2 -> m.N+1..M) instead of overwriting m.1!
+    # Also guard against un-flagged duplicate part copies (a second part_page_num == 1 for the same abbr).
+    from collections import Counter
     staves: List[Dict] = []
     seen_stave_ids = set()
     part_measures_by_abbr: Dict[str, Dict[int, List[Dict]]] = {}
     part_ts_by_abbr: Dict[str, Dict[int, str]] = {}
     page_measure_offset: Dict[int, int] = {}
+    skip_duplicate_copy_abbrs: set = set()
+    last_seen_abbr: Optional[str] = None
 
     for p in session.get("pages", []):
         if p.get("page_type") != "part" or p.get("is_duplicate"):
             continue
         abbr = p["abbr"]
         pnum = int(p.get("page_number", 0))
+        ppnum = int(p.get("part_page_num", 1))
+
+        # If we encounter a fresh page 1 for an instrument we already collected, treat this copy as a duplicate
+        if ppnum == 1 and abbr in part_measures_by_abbr and len(part_measures_by_abbr[abbr]) > 0:
+            skip_duplicate_copy_abbrs.add(abbr)
+            last_seen_abbr = abbr
+            continue
+        if abbr in skip_duplicate_copy_abbrs and last_seen_abbr == abbr:
+            continue
+        if abbr != last_seen_abbr:
+            skip_duplicate_copy_abbrs.discard(abbr)
+        last_seen_abbr = abbr
+
         if p.get("extracted_measures"):
             if abbr not in part_measures_by_abbr:
                 part_measures_by_abbr[abbr] = {}
@@ -135,8 +152,37 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
                 })
 
     if part_measures_by_abbr:
-        max_concat = max(len(m_dict) for m_dict in part_measures_by_abbr.values())
-        total_measures = max(total_measures, max_concat)
+        sorted_lens = sorted(len(m_dict) for m_dict in part_measures_by_abbr.values() if m_dict)
+        if sorted_lens:
+            # Use 85th-percentile part length so a single runaway part can't double the score length
+            p85 = sorted_lens[min(len(sorted_lens) - 1, int(len(sorted_lens) * 0.85))]
+            total_measures = max(total_measures, p85)
+
+    # Build ONE global ensemble-consensus meter map so stray single-part Audiveris misreads
+    # never inject dozens of conflicting time signatures across parts.
+    # Optional manual override: structure["meter_map"] = {1: "4/4", 42: "5/8", ...}
+    global_meter_map: Dict[int, str] = {}
+    manual_meter_map = structure.get("meter_map")
+    if isinstance(manual_meter_map, dict) and manual_meter_map:
+        for k_m, v_ts in manual_meter_map.items():
+            global_meter_map[int(k_m)] = str(v_ts)
+    else:
+        num_parts = max(1, len(part_ts_by_abbr))
+        min_votes = max(3, int(num_parts * 0.25))
+        prev_consensus = f"{beats_num}/{beat_type}"
+        for m_num in range(2, total_measures + 1):
+            # Count parts that explicitly transition to a new meter at m_num
+            votes: Counter = Counter()
+            for p_ts in part_ts_by_abbr.values():
+                t_here = p_ts.get(m_num)
+                t_prev = p_ts.get(m_num - 1)
+                if t_here and t_here != t_prev and t_here != prev_consensus:
+                    votes[t_here] += 1
+            if votes:
+                top_ts, cnt = votes.most_common(1)[0]
+                if cnt >= min_votes:
+                    global_meter_map[m_num] = top_ts
+                    prev_consensus = top_ts
 
     staves.sort(key=lambda s: (s.get("score_order", 500), s["name"]))
 
@@ -180,13 +226,12 @@ def generate_score_musicxml(session: Dict, output_path: Optional[str] = None) ->
         cur_beats_num = beats_num
         cur_beat_type = beat_type
         cur_measure_divs = measure_divisions
-        part_ts_map = part_ts_by_abbr.get(st["source_abbr"], {})
 
         for m_num in range(1, total_measures + 1):
             m_el = ET.SubElement(part_el, "measure", number=str(m_num))
 
-            # Track per-measure time signature changes if present on this part
-            ts_here = part_ts_map.get(m_num)
+            # Apply unified global ensemble meter map across every part
+            ts_here = global_meter_map.get(m_num)
             ts_changed = False
             if ts_here:
                 ts_m2 = re.search(r"(\d+)\s*/\s*(\d+)", ts_here)
